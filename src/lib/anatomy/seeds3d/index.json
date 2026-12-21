@@ -1,0 +1,47 @@
+[
+  {
+    "id": "b7613b978a8e3bbb",
+    "query": "human heart",
+    "title": "Human Heart",
+    "summary": "The heart is a four-chambered muscular organ located in the middle mediastinum that propels blood through the pulmonary and systemic circulatory loops. Its internal structure includes muscular walls, fibrous valves, papillary muscles, and an extensive coronary vasculature.",
+    "parts": 19,
+    "model": "gemini-3.6-flash",
+    "createdAt": 1797792815047
+  },
+  {
+    "id": "d7916b2fd054736a",
+    "query": "knee joint",
+    "title": "Right Knee Joint",
+    "summary": "The knee joint is a complex modified hinge joint framing the articulation between the distal femur, proximal tibia, and patella. It relies heavily on internal cruciate ligaments, collaterals, and menisci for stability during weight-bearing movement.",
+    "parts": 25,
+    "model": "gemini-3.6-flash",
+    "createdAt": 1797792814957
+  },
+  {
+    "id": "0c44e2a49d676985",
+    "query": "human brain",
+    "title": "Human Brain",
+    "summary": "The central processing organ of the human nervous system, housed within the neurocranium. It controls somatic, autonomic, and higher cognitive functions via interconnected cortical lobes, subcortical nuclei, the brainstem, and cerebellum.",
+    "parts": 21,
+    "model": "gemini-3.6-flash",
+    "createdAt": 1797792815111
+  },
+  {
+    "id": "386ec97410f45315",
+    "query": "human lungs",
+    "title": "Human Lungs and Tracheobronchial Tree",
+    "summary": "The paired respiratory organs situated within the thoracic cavity, responsible for gas exchange between inhaled air and the pulmonary circulation, supplied by the tracheobronchial tree and pulmonary vessels.",
+    "parts": 14,
+    "model": "gemini-3.8-flash",
+    "createdAt": 1797792815186
+  },
+  {
+    "id": "d2755d0cc8786788",
+    "query": "turbofan jet engine",
+    "title": "High-Bypass Turbofan Jet Engine",
+    "summary": "Air is drawn by a large front fan; a fraction enters the high-pressure core to be compressed, mixed with fuel, combusted, and expanded through turbines, while the majority bypasses the core to generate efficient propulsive thrust.",
+    "parts": 14,
+    "model": "gemini-3.6-flash",
+    "createdAt": 1797786306646
+  }
+]

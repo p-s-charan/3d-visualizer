@@ -39,3 +39,18 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# generated figure cache
+.cache/
+!.env.example
+screenshots/
+
+# built by scripts/build-viewer.mjs
+src/lib/anatomy/viewer3d.gen.js
+# BodyParts3D: the downloaded zip and raw OBJ files stay local (npm run anatomy-data);
+# the processed meshes and catalog are committed so the hosted site can use them.
+/data/*
+!/data/bp3d/
+/data/bp3d/*
+!/data/bp3d/catalog.json
+!/data/bp3d/mesh/

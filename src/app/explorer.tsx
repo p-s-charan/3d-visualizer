@@ -1,0 +1,472 @@
+"use client";
+
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+
+type Entry = { id: string; query: string; title: string; summary: string; parts: number; model: string; createdAt: number };
+type Theme = "light" | "dark";
+type State =
+  | { kind: "idle" }
+  | { kind: "loading"; query: string; stage: string; chars: number; started: number; model?: string; parts?: number; flows?: number }
+  | { kind: "ready"; entry: Entry; cached: boolean; theme: Theme }
+  | { kind: "error"; query: string; message: string };
+
+const QUICK_START = ["Human Heart", "Knee Joint", "Human Brain", "Human Lungs", "Turbofan Jet Engine"];
+
+const SUGGESTIONS = [
+  "Knee joint",
+  "Human eye",
+  "Kidney nephron",
+  "Inner ear",
+  "Four-stroke car engine",
+  "Toilet cistern",
+  "Mechanical watch",
+  "Disc brake",
+  "Espresso machine",
+];
+
+const RECENT_KEY = "anatomy:recent";
+// Same rules as normalize() in lib/anatomy/cache.ts, so "The Heart!" and "heart" share one figure.
+const norm = (q: string) =>
+  q.toLowerCase().replace(/[^\p{L}\p{N}\s'-]/gu, " ").replace(/\s+/g, " ").trim().replace(/^(the|a|an)\s+/, "").slice(0, 80);
+
+function currentTheme(): Theme {
+  const saved = localStorage.getItem("anatomy:theme");
+  if (saved === "light" || saved === "dark") return saved;
+  return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function readRecent(): Entry[] {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+export default function Explorer() {
+  const [query, setQuery] = useState("");
+  const [state, setState] = useState<State>({ kind: "idle" });
+  const [recent, setRecent] = useState<Entry[]>([]);
+  const [theme, setTheme] = useState<Theme>("light");
+  const [immersive, setImmersive] = useState(false);
+  const [now, setNow] = useState(0);
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const memo = useRef(new Map<string, Entry>());
+
+  // ---------- theme
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- browser-only state, read once after hydration
+    setTheme(currentTheme());
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    frameRef.current?.contentWindow?.postMessage({ type: "anatomy:theme", theme }, "*");
+  }, [theme]);
+
+  // ---------- recent list: local first, then the server's cache
+  const remember = useCallback((list: Entry[]) => {
+    const seen = new Set<string>();
+    const merged = list.filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true))).slice(0, 24);
+    merged.forEach((e) => memo.current.set(norm(e.query), e));
+    setRecent(merged);
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(merged));
+    } catch {}
+  }, []);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- browser-only state, read once after hydration
+    remember(readRecent());
+    fetch("/api/diagrams")
+      .then((r) => r.json())
+      .then((d: { entries: Entry[] }) => {
+        // The server's cache is the source of truth: drop anything only this
+        // browser remembers (deleted or cleared on the server), so a click
+        // never points at a figure that is gone or out of date.
+        memo.current.clear();
+        remember(d.entries ?? []);
+      })
+      .catch(() => {});
+  }, [remember]);
+
+  // ---------- generation
+  const run = useCallback(
+    async (raw: string, opts: { force?: boolean; push?: boolean } = {}) => {
+      const q = raw.trim();
+      if (!q) return;
+      setQuery(q);
+      if (opts.push !== false) {
+        const url = new URL(location.href);
+        url.searchParams.set("q", q);
+        history.pushState({ q }, "", url);
+      }
+      // Instant path: already seen in this browser.
+      const known = !opts.force && memo.current.get(norm(q));
+      if (known) {
+        setState({ kind: "ready", entry: known, cached: true, theme: currentTheme() });
+        return;
+      }
+      abortRef.current?.abort();
+      const ac = new AbortController();
+      abortRef.current = ac;
+      setState({ kind: "loading", query: q, stage: "starting", chars: 0, started: Date.now() });
+      try {
+        const res = await fetch("/api/generate", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ query: q, force: !!opts.force }),
+          signal: ac.signal,
+        });
+        if (!res.body) throw new Error("No response from the server.");
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i: number;
+          while ((i = buf.indexOf("\n\n")) >= 0) {
+            const block = buf.slice(0, i);
+            buf = buf.slice(i + 2);
+            const ev = block.match(/^event: (.*)$/m)?.[1];
+            const data = block.match(/^data: (.*)$/m)?.[1];
+            if (!ev || !data) continue;
+            const d = JSON.parse(data);
+            if (ev === "progress") {
+              setState((s) =>
+                s.kind === "loading"
+                  ? {
+                      ...s,
+                      stage: d.stage ?? s.stage,
+                      chars: d.chars ?? s.chars,
+                      model: d.model ?? s.model,
+                      parts: d.parts ?? s.parts,
+                      flows: d.flows ?? s.flows,
+                    }
+                  : s,
+              );
+            } else if (ev === "done") {
+              const entry = d.entry as Entry;
+              memo.current.set(norm(q), entry);
+              remember([entry, ...readRecent()]);
+              setState({ kind: "ready", entry, cached: !!d.cached, theme: currentTheme() });
+            } else if (ev === "error") {
+              setState({ kind: "error", query: q, message: d.message });
+            }
+          }
+        }
+        setState((s) => (s.kind === "loading" ? { kind: "error", query: q, message: "The connection closed early. Try again." } : s));
+      } catch (e) {
+        if ((e as Error).name === "AbortError") return;
+        setState({ kind: "error", query: q, message: (e as Error).message || "Something went wrong." });
+      }
+    },
+    [remember],
+  );
+
+  // ---------- URL (?q=) and back/forward
+  useEffect(() => {
+    const q = new URL(location.href).searchParams.get("q");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- browser-only state, read once after hydration
+    if (q) run(q, { push: false });
+    const onPop = () => {
+      const q2 = new URL(location.href).searchParams.get("q");
+      if (q2) run(q2, { push: false });
+      else {
+        abortRef.current?.abort();
+        setState({ kind: "idle" });
+        setQuery("");
+      }
+    };
+    addEventListener("popstate", onPop);
+    return () => removeEventListener("popstate", onPop);
+  }, [run]);
+
+  // ---------- elapsed timer while loading
+  useEffect(() => {
+    if (state.kind !== "loading") return;
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, [state.kind]);
+
+  // ---------- full screen
+  const toggleImmersive = useCallback(async () => {
+    const el = viewerRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
+      return;
+    }
+    if (immersive) {
+      setImmersive(false);
+      return;
+    }
+    if (document.fullscreenEnabled && el.requestFullscreen) {
+      try {
+        await el.requestFullscreen({ navigationUI: "hide" });
+        return;
+      } catch {}
+    }
+    setImmersive(true); // iPhone Safari: no element fullscreen, fill the window instead
+  }, [immersive]);
+  useEffect(() => {
+    const on = () => setImmersive(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", on);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setImmersive(false);
+    addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("fullscreenchange", on);
+      removeEventListener("keydown", key);
+    };
+  }, []);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur();
+    run(query);
+  };
+  const home = () => {
+    abortRef.current?.abort();
+    setState({ kind: "idle" });
+    setQuery("");
+    history.pushState({}, "", location.pathname);
+  };
+  const forget = async (id: string) => {
+    await fetch(`/api/diagram/${id}`, { method: "DELETE" }).catch(() => {});
+    memo.current.forEach((v, k) => v.id === id && memo.current.delete(k));
+    remember(readRecent().filter((e) => e.id !== id));
+  };
+
+  const loading = state.kind === "loading";
+  const elapsed = loading ? Math.max(0, Math.round(((now || state.started) - state.started) / 1000)) : 0;
+
+  return (
+    <div className={`app ${immersive ? "immersive" : ""}`}>
+      <header className="bar">
+        <button className="brand" onClick={home} aria-label="Home">
+          <IsoMark />
+          <span>Anatomy</span>
+        </button>
+        <form className="search" onSubmit={submit} role="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.5" />
+            <path d="M16 16l4 4" />
+          </svg>
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Any body part or machine: heart, jet engine, knee…"
+            aria-label="Body part or machine"
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            maxLength={120}
+          />
+          <button type="submit" disabled={!query.trim() || loading}>
+            {loading ? "Building…" : "Generate"}
+          </button>
+        </form>
+        <button
+          className="icon"
+          onClick={() => {
+            const t = theme === "light" ? "dark" : "light";
+            setTheme(t);
+            localStorage.setItem("anatomy:theme", t);
+          }}
+          aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+        >
+          {theme === "light" ? (
+            <svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z" /></svg>
+          ) : (
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
+          )}
+        </button>
+      </header>
+
+      <main className="main">
+        {state.kind === "idle" && (
+          <section className="home">
+            <div className="quick" aria-label="Quick start">
+              <span className="quick-k">Quick start</span>
+              {QUICK_START.map((s) => (
+                <button key={s} className="pill" onClick={() => run(s)}>
+                  {s}
+                  {recent.some((e) => norm(e.query) === norm(s)) && <span className="dot" title="Cached, opens instantly" />}
+                </button>
+              ))}
+            </div>
+            <h1>See inside anything.</h1>
+            <p className="lede">
+              Type a body part or a machine. Gemini builds a 3D model you can spin all the way round, cut open, and explore
+              with clickable parts, callout lines and animated flow. Searches you have made before open instantly from the local cache.
+            </p>
+            <h2>More ideas</h2>
+            <div className="chips">
+              {SUGGESTIONS.map((s) => (
+                <button key={s} className="chip" onClick={() => run(s)}>
+                  {s}
+                </button>
+              ))}
+            </div>
+            {recent.length > 0 && (
+              <>
+                <h2>Cached figures</h2>
+                <ul className="recent">
+                  {recent.map((e) => (
+                    <li key={e.id}>
+                      <button className="card" onClick={() => run(e.query)}>
+                        <span className="t">{e.title}</span>
+                        <span className="m">
+                          {e.parts} parts · {e.query}
+                        </span>
+                      </button>
+                      <button className="x" aria-label={`Remove ${e.title} from cache`} onClick={() => forget(e.id)}>
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
+        )}
+
+        {state.kind === "loading" && (
+          <section className="status" aria-live="polite">
+            <Drafting />
+            <h2>Building “{state.query}” in 3D</h2>
+            <Steps state={state} />
+            <p className="muted">
+              {elapsed}s{state.model ? ` · ${state.model}` : ""} · instant next time
+            </p>
+            <button className="ghost" onClick={home}>
+              Cancel
+            </button>
+          </section>
+        )}
+
+        {state.kind === "error" && (
+          <section className="status">
+            <h2>Couldn’t draw “{state.query}”</h2>
+            <p>{state.message}</p>
+            <button className="primary" onClick={() => run(state.query, { force: true, push: false })}>
+              Try again
+            </button>
+          </section>
+        )}
+
+        {state.kind === "ready" && (
+          <section className="viewer-wrap">
+            <div className="viewer-head">
+              <h1 title={state.entry.summary}>{state.entry.title}</h1>
+              {state.cached && <span className="badge">cached</span>}
+              <span className="spacer" />
+              <button className="ghost sm" onClick={() => run(state.entry.query, { force: true, push: false })}>
+                Regenerate
+              </button>
+              <a className="ghost sm hide-sm" href={`/api/diagram/${state.entry.id}?v=${state.entry.createdAt}&theme=${theme}`} target="_blank" rel="noreferrer">
+                Open
+              </a>
+              <button className="icon" onClick={toggleImmersive} aria-label="Full screen">
+                <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+              </button>
+            </div>
+            <div className="viewer" ref={viewerRef}>
+              <iframe
+                ref={frameRef}
+                key={`${state.entry.id}-${state.entry.createdAt}`}
+                src={`/api/diagram/${state.entry.id}?v=${state.entry.createdAt}&theme=${state.theme}`}
+                onLoad={(e) => e.currentTarget.contentWindow?.postMessage({ type: "anatomy:theme", theme }, "*")}
+                title={`${state.entry.title}, interactive cutaway`}
+                sandbox="allow-scripts"
+                allow="fullscreen"
+                referrerPolicy="no-referrer"
+              />
+              {immersive && (
+                <button className="exit" onClick={toggleImmersive} aria-label="Exit full screen">
+                  ×
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+
+type Loading = Extract<State, { kind: "loading" }>;
+const STEPS = [
+  { key: "connecting", label: "Connecting to the model" },
+  { key: "drawing", label: "Planning the 3D model and cutaway" },
+  { key: "parts", label: "Shaping the named parts in 3D" },
+  { key: "flows", label: "Adding animated flow" },
+  { key: "checking", label: "Checking the model" },
+  { key: "saving", label: "Saving to the local cache" },
+];
+
+function Steps({ state }: { state: Loading }) {
+  const at = Math.max(0, STEPS.findIndex((s) => s.key === state.stage));
+  const k = state.chars / 1000;
+  // Rough progress: fixed points per step, the drawing steps fill with streamed characters.
+  const pct = [4, 8 + Math.min(10, k * 4), 18 + Math.min(64, k * 2), 84 + Math.min(6, k * 0.3), 93, 98][at] ?? 4;
+  const detail = (key: string) =>
+    key === "connecting" && state.model
+      ? state.model
+      : key === "drawing" && state.chars
+        ? `${k.toFixed(1)}k characters`
+        : key === "parts" && state.parts
+          ? `${state.parts} so far`
+          : key === "flows" && state.flows
+            ? `${state.flows} path${state.flows > 1 ? "s" : ""}`
+            : "";
+  return (
+    <div className="steps">
+      <div className="bar-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+        <div className="bar-fill" style={{ width: `${pct}%` }} />
+      </div>
+      <ol>
+        {STEPS.map((s, i) => (
+          <li key={s.key} className={i < at ? "done" : i === at ? "now" : ""}>
+            <span className="tick" aria-hidden="true">{i < at ? "✓" : i === at ? "" : ""}</span>
+            <span className="lbl">{s.label}</span>
+            {i <= at && detail(s.key) && <span className="det">{detail(s.key)}</span>}
+          </li>
+        ))}
+      </ol>
+      {state.stage === "retrying" && <p className="muted">The first model was unusable, asking again…</p>}
+    </div>
+  );
+}
+
+function IsoMark() {
+  return (
+    <svg viewBox="0 0 32 32" className="mark" aria-hidden="true">
+      <path d="M16 4l11 6.3v12.6L16 29 5 22.9V10.3z" className="m-side" />
+      <path d="M16 4l11 6.3L16 16.6 5 10.3z" className="m-top" />
+      <path d="M16 16.6V29M5 10.3l11 6.3 11-6.3" className="m-edge" />
+    </svg>
+  );
+}
+
+function Drafting() {
+  return (
+    <svg viewBox="0 0 200 130" className="drafting" aria-hidden="true">
+      <ellipse cx="100" cy="112" rx="70" ry="10" className="d-halo" />
+      <g className="d-base">
+        <path d="M30 80l70 30 70-30-70-30z" className="d-top" />
+        <path d="M30 80v8l70 30v-8z" className="d-s1" />
+        <path d="M170 80v8l-70 30v-8z" className="d-s2" />
+      </g>
+      <g className="d-block">
+        <path d="M70 58l30 13 30-13-30-13z" className="d-top" />
+        <path d="M70 58v22l30 13V71z" className="d-s1" />
+        <path d="M130 58v22l-30 13V71z" className="d-s2" />
+      </g>
+      <path d="M40 40 C 70 20, 130 20, 160 44" className="d-flow" />
+    </svg>
+  );
+}

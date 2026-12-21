@@ -1,0 +1,245 @@
+/* Figure styles injected after kit/iso.css. Extends the Anatomy tokens with
+   flow colours, material tints, the LLM face classes and the viewer chrome. */
+
+.iso{
+  --n0:#0f0f0f;--n1:#121212;--n2:#151515;--n3:#181818;--nt:#1c1c1c;--nf:#1b1b1b;
+  --anatomy-amber:#f5b14a;--anatomy-cyan:#5fd3e6;
+  --tint-mix:34%;--tint-top:26%;
+  --ui-bg:color-mix(in oklab,var(--anatomy-card) 82%,transparent);
+  --ui-line:color-mix(in oklab,var(--anatomy-mid) 55%,transparent);
+  --label-w:clamp(118px,15vw,190px);
+  color-scheme:dark;
+}
+.iso[data-theme="light"]{
+  --n0:#dcdcd9;--n1:#e5e5e2;--n2:#ededea;--n3:#f4f4f1;--nt:#ffffff;--nf:#ffffff;
+  --anatomy-amber:#d98a0b;--anatomy-cyan:#0ea5c6;
+  --tint-mix:40%;--tint-top:24%;
+  color-scheme:light;
+}
+
+html,body{margin:0;height:100%;overflow:hidden;background:var(--anatomy-card);color:var(--anatomy-text);
+  font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent;
+  -webkit-text-size-adjust:100%;overscroll-behavior:none}
+*{box-sizing:border-box}
+button{font:inherit;color:inherit}
+
+
+/* ---------- viewer chrome */
+.stage{position:fixed;inset:0;overflow:hidden;overflow:clip}
+.draw{position:absolute;inset:44px 12px 76px}
+.wide .draw{left:calc(var(--label-w) + 28px);right:calc(var(--label-w) + 28px)}
+.overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.overlay .leader{fill:none;stroke:var(--anatomy-mid);stroke-width:.75;transition:stroke .25s,opacity .25s}
+.overlay .leader.on{stroke:var(--anatomy-lit);stroke-width:1.1}
+.overlay .tip{fill:var(--anatomy-card);stroke:var(--anatomy-hi);stroke-width:1}
+.overlay .tip.on{fill:var(--anatomy-lit);stroke:var(--anatomy-lit)}
+.overlay .elbow{fill:var(--anatomy-mid)}
+
+.labels{position:absolute;inset:0;pointer-events:none}
+.label{position:absolute;pointer-events:auto;display:flex;align-items:center;gap:7px;max-width:var(--label-w);min-height:30px;
+  padding:5px 9px;border:0;border-radius:6px;background:transparent;cursor:pointer;text-align:left;
+  font-size:12px;line-height:1.2;color:var(--anatomy-text);transition:color .2s,background .2s,opacity .25s;
+  transform:translateY(-50%)}
+.label[data-side="left"]{flex-direction:row-reverse;text-align:right}
+.label .n{flex:none;font:10px/1 var(--anatomy-mono);color:var(--anatomy-muted);min-width:14px;text-align:center}
+.label:hover,.label.on{color:var(--anatomy-strong);background:var(--ui-bg)}
+.label.on .n{color:var(--anatomy-lit)}
+.label:focus-visible,.btn:focus-visible,.pin:focus-visible{outline:2px solid var(--anatomy-lit);outline-offset:2px}
+.label.off{opacity:0!important;pointer-events:none}
+
+.pin{position:absolute;pointer-events:auto;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;border:1px solid var(--anatomy-hi);
+  background:var(--anatomy-card);color:var(--anatomy-strong);font:10px/22px var(--anatomy-mono);text-align:center;padding:0;cursor:pointer;
+  box-shadow:0 1px 4px #0003;transition:transform .2s var(--anatomy-ease),background .2s,opacity .25s}
+.pin::after{content:"";position:absolute;inset:-3px}
+.pin.on{background:var(--anatomy-lit);color:var(--anatomy-card);transform:scale(1.15)}
+.pin.off{opacity:0;pointer-events:none}
+.no-labels .labels,.no-labels .overlay .leader,.no-labels .overlay .tip,.no-labels .overlay .elbow{opacity:0;pointer-events:none}
+
+.corner{position:absolute;font:10.5px/1 var(--anatomy-mono);letter-spacing:.04em;color:var(--anatomy-muted);white-space:nowrap;pointer-events:none;
+  max-width:46vw;overflow:hidden;text-overflow:ellipsis}
+.corner.fig{top:18px;left:18px;color:var(--anatomy-text)}
+.corner.title{top:18px;right:18px;text-transform:uppercase;letter-spacing:.1em;color:var(--anatomy-strong)}
+.corner.hint{bottom:22px;left:18px;max-width:calc(50vw - 150px);text-transform:uppercase;letter-spacing:.1em}
+.corner.readout{bottom:22px;right:18px;max-width:calc(50vw - 150px);color:var(--anatomy-text);font-variant-numeric:tabular-nums}
+.corner.credit{top:34px;left:18px;font-size:9.5px;opacity:.8}
+.frame{position:absolute;inset:8px;border:1px solid var(--ui-line);pointer-events:none}
+
+.tools{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:flex;flex-direction:column;gap:2px;padding:4px;border-radius:12px;
+  background:var(--ui-bg);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:var(--anatomy-lift)}
+.tools .row{display:flex;gap:4px;justify-content:center}
+/* Turn and tilt: big finger-sized sliders for exact 360° control by touch */
+.dials{display:flex;gap:10px;padding:4px 8px 2px}
+.dial{flex:1;display:flex;align-items:center;gap:8px;min-width:0;font:10.5px/1 var(--anatomy-mono);letter-spacing:.04em;color:var(--anatomy-text);touch-action:none}
+.dial span{display:inline-flex;align-items:center;gap:4px;flex:none}
+.dial svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.dial output{flex:none;min-width:34px;text-align:right;font-variant-numeric:tabular-nums;color:var(--anatomy-strong)}
+.dial input{flex:1;min-width:60px;height:32px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;cursor:grab;touch-action:none}
+.dial input:active{cursor:grabbing}
+.dial input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:color-mix(in oklab,var(--anatomy-mid) 55%,transparent)}
+.dial input::-moz-range-track{height:4px;border-radius:2px;background:color-mix(in oklab,var(--anatomy-mid) 55%,transparent)}
+.dial input::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-10px;border-radius:50%;background:var(--anatomy-card);border:1.5px solid var(--anatomy-lit);box-shadow:0 1px 4px #0004}
+.dial input::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:var(--anatomy-card);border:1.5px solid var(--anatomy-lit);box-shadow:0 1px 4px #0004}
+.dial input:focus-visible{outline:2px solid var(--anatomy-lit);outline-offset:2px;border-radius:6px}
+.btn{min-width:44px;height:44px;padding:0 10px;border:0;border-radius:9px;background:transparent;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  font:11px/1 var(--anatomy-mono);letter-spacing:.04em;color:var(--anatomy-text)}
+.btn[hidden]{display:none}
+.btn:hover{background:color-mix(in oklab,var(--anatomy-mid) 18%,transparent);color:var(--anatomy-strong)}
+.btn[aria-pressed="true"]{color:var(--anatomy-strong)}
+.btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+
+.info{position:absolute;right:16px;bottom:124px;width:min(340px,calc(100vw - 32px));padding:14px 16px 14px;border-radius:12px;
+  background:var(--ui-bg);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:var(--anatomy-lift);
+  transform:translateY(12px);opacity:0;pointer-events:none;transition:transform .35s var(--anatomy-ease),opacity .25s}
+.info.show{transform:none;opacity:1;pointer-events:auto}
+.wide .info{right:auto;left:50%;bottom:120px;width:min(520px,calc(100vw - 2 * var(--label-w)));transform:translate(-50%,12px)}
+.wide .info.show{transform:translate(-50%,0)}
+.info h2{margin:0 0 4px;font-size:15px;font-weight:600;color:var(--anatomy-strong);padding-right:84px}
+.info p{margin:0;color:var(--anatomy-text)}
+.info .k{font:10px/1 var(--anatomy-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--anatomy-muted);margin-bottom:8px}
+.info .nav{position:absolute;top:8px;right:8px;display:flex;gap:2px}
+.info .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.info .act{height:34px;min-width:0;padding:0 10px;border:1px solid var(--ui-line);border-radius:8px}
+.info .act svg{width:15px;height:15px}
+.info .act[aria-pressed="true"]{background:color-mix(in oklab,var(--anatomy-lit) 18%,transparent);border-color:var(--anatomy-lit)}
+/* tissue layers panel */
+.layers{position:absolute;right:16px;bottom:124px;z-index:6;width:240px;padding:12px;border-radius:12px;background:var(--ui-bg);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:var(--anatomy-lift);display:none}
+.layers.show{display:block}
+.layers .k{font:10px/1 var(--anatomy-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--anatomy-muted);margin:2px 4px 8px}
+.lay{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 6px;border-radius:8px;cursor:pointer;font-size:13px;color:var(--anatomy-text)}
+.lay:hover{background:color-mix(in oklab,var(--anatomy-mid) 18%,transparent)}
+.lay input{width:18px;height:18px;margin:0;accent-color:var(--anatomy-lit)}
+.lay .sw{width:12px;height:12px;border-radius:3px;flex:none}
+.lay .t{flex:1}
+.lay .c{font:10px/1 var(--anatomy-mono);color:var(--anatomy-muted)}
+.sw-skin{background:#e8b89a}.sw-muscle{background:#a8323a}.sw-ligament{background:#e9e4da;border:1px solid #bbb}.sw-artery{background:#d8262e}
+.sw-vein{background:#2f5fd0}.sw-nerve{background:#f2c230}.sw-organ{background:#c97a6c}.sw-bone{background:#e9dcbf;border:1px solid #c9b994}
+.lay-all{width:100%;margin-top:6px;border:1px solid var(--ui-line)}
+.legend button.peeled{opacity:.45;text-decoration:line-through}
+.info .nav .btn{min-width:34px;height:34px;padding:0}
+.summary{position:absolute;left:16px;bottom:124px;max-width:min(420px,calc(100vw - 32px));font-size:12px;color:var(--anatomy-muted);pointer-events:none;transition:opacity .3s}
+.wide .summary{display:none}
+.has-sel-ui .summary{opacity:0}
+
+.legend{position:absolute;left:0;right:0;bottom:0;max-height:52vh;overflow:auto;padding:14px 14px calc(124px + env(safe-area-inset-bottom));
+  background:var(--ui-bg);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:var(--anatomy-lift);
+  transform:translateY(100%);transition:transform .4s var(--anatomy-ease);border-radius:14px 14px 0 0}
+.legend.show{transform:none}
+.legend ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px}
+.legend button{width:100%;min-height:40px;border:0;border-radius:8px;background:transparent;text-align:left;padding:6px 8px;display:flex;gap:8px;align-items:center;cursor:pointer}
+.legend button .n{font:10px/1 var(--anatomy-mono);color:var(--anatomy-muted);min-width:16px}
+.legend button.on{background:color-mix(in oklab,var(--anatomy-mid) 22%,transparent);color:var(--anatomy-strong)}
+
+@media (max-width:699px){
+  .draw{inset:40px 6px 70px}
+  .corner.hint{display:none}
+  .corner.readout{top:34px;bottom:auto;right:18px;font-size:10px}
+  .corner.credit{top:50px;font-size:9px}
+  .info{left:10px;right:10px;width:auto;bottom:118px}
+  .layers{left:10px;right:10px;width:auto;bottom:118px}
+  .summary{left:12px;right:12px;bottom:118px}
+  .tools{left:10px;right:10px;transform:none}
+  .dials{gap:6px;padding:2px 4px 0}
+  .dial span{font-size:0;gap:0}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+
+/* ---------- 3D */
+.gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none;opacity:0;transition:opacity .5s}
+.ready .gl{opacity:1}
+.label{top:0;left:0;transform:none;will-change:transform}
+.label.dim{opacity:.72}
+.label .t{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.overlay .leader.dim{stroke-dasharray:2 3;opacity:.7}
+.overlay .tip.dim{fill:transparent}
+.overlay .info-leader{stroke:var(--anatomy-lit);stroke-width:1.1}
+.pin{top:0;left:0;will-change:transform}
+.pin.dim{opacity:.5}
+.pin.on{transform:none;box-shadow:0 0 0 3px color-mix(in oklab,var(--anatomy-lit) 35%,transparent)}
+.nogl{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--anatomy-muted)}
+@media (max-width:699px){ .tools{gap:0;padding:3px} .tools .btn{min-width:40px;padding:0 6px} .tools .btn span{display:none} }
+/* pins set their own z-index for depth; keep them under the cards and sheets */
+.labels{isolation:isolate;z-index:1}
+.overlay{z-index:1}
+.info,.legend,.tools,.corner,.summary{z-index:5}
+
+
+/* ---------- atlas studio look: dark backdrop, bright tissue, clear white labels */
+.studio body,.studio .stage{background:radial-gradient(ellipse 75% 70% at 50% 42%,#2b2b30 0%,#17171a 52%,#060607 100%)}
+.studio .frame{border-color:#ffffff14}
+.studio .label{font-size:13px;font-weight:600;color:#f2f2f2;text-shadow:0 1px 3px #000c}
+.studio .label .n{color:#9a9a9a;text-shadow:none}
+.studio .label.dim{color:#c9c9c9}
+.studio .label:hover,.studio .label.on{color:#fff;background:#ffffff1a}
+.studio .overlay .leader{stroke:#f4f4f4;stroke-width:1;opacity:.85}
+.studio .overlay .leader.dim{opacity:.4}
+.studio .overlay .tip{fill:#fff;stroke:#000;stroke-width:.8}
+.studio .overlay .elbow{fill:#f4f4f4}
+.studio .corner.title{color:#fff}
+.studio .pin{background:#111;color:#fff;border-color:#fff}
+.studio .pin.on{background:#fff;color:#111}
+
+
+/* ---------- healthy vs diseased */
+.health{display:flex;border:1px solid var(--ui-line);border-radius:9px;padding:2px;gap:2px;margin-right:4px}
+.health .btn{height:40px;min-width:44px;padding:0 10px;border-radius:7px}
+.health .btn[aria-pressed="true"][data-health="ok"]{background:#2f7d4f;color:#fff}
+.health .btn[aria-pressed="true"][data-health="sick"]{background:#b3343c;color:#fff}
+.health[hidden]{display:none}
+.cond{position:absolute;z-index:5;right:16px;bottom:124px;width:min(380px,calc(100vw - 32px));max-height:calc(100% - 200px);overflow:auto;
+  padding:14px 16px;border-radius:12px;background:var(--ui-bg);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  box-shadow:var(--anatomy-lift);border-top:3px solid #c23b44;display:none}
+.cond.show{display:block}
+.wide .cond{right:auto;left:50%;transform:translateX(-50%);width:min(540px,calc(100vw - 2 * var(--label-w) - 40px))}
+.cond h2{margin:8px 0 4px;font-size:15px;font-weight:600;color:var(--anatomy-strong)}
+.cond p{margin:0 0 6px;color:var(--anatomy-text)}
+.cond .clin{color:var(--anatomy-strong);opacity:.85}
+.cond .chips{display:flex;flex-wrap:wrap;gap:6px}
+.cond .chip{height:30px;padding:0 10px;border:1px solid var(--ui-line);border-radius:15px;background:transparent;color:var(--anatomy-text);font:inherit;font-size:12px;cursor:pointer}
+.cond .chip[aria-pressed="true"]{background:#b3343c;border-color:#b3343c;color:#fff}
+.cond .fx{list-style:none;margin:4px 0 6px;padding:0}
+.cond #cond-sum{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
+.cond #cond-sum.open{display:block}
+.cond .more{margin:0 0 8px;font-size:13px}
+.cond .more summary{cursor:pointer;color:var(--anatomy-strong);padding:4px 0;min-height:28px}
+.cond .more .clin{margin-top:4px}
+.cond .fx button{display:block;width:100%;text-align:left;padding:4px 8px 4px 20px;position:relative;border:0;border-radius:6px;background:transparent;color:var(--anatomy-text);font:inherit;font-size:13px;cursor:pointer}
+.cond .fx button::before{content:"";position:absolute;left:6px;top:10px;width:7px;height:7px;border-radius:50%;background:#ff5a63}
+.cond .fx button:hover{background:#ffffff12}
+.cond .fx b{color:var(--anatomy-strong)}
+.cond .ghost-t{height:30px;font-size:12px;border:1px solid var(--ui-line);padding:0 10px}
+.cond .ghost-t[aria-pressed="true"]{border-color:#c23b44}
+.info .sick-note{margin-top:8px;padding:6px 8px;border-left:3px solid #c23b44;background:#c23b4418;color:var(--anatomy-strong);border-radius:4px}
+.info .sick-note[hidden]{display:none}
+.diseased .label.sick,.studio .diseased .label.sick{color:#ff6b73}
+.diseased .label.faded{opacity:.45}
+.studio .overlay .leader.sick{stroke:#ff5a63;opacity:1}
+.studio .overlay .tip.sick{fill:#ff5a63}
+.pin.sick{border-color:#ff5a63;color:#ff8a90}
+@media (max-width:699px){.cond{left:10px;right:10px;width:auto;bottom:118px;max-height:45%}}
+@media (max-width:699px){
+  .tools .row{flex-wrap:wrap}
+  .tools .health{flex-basis:100%;margin:0 0 2px}
+  .tools .health .btn{flex:1}
+  .has-health .info,.has-health .cond,.has-health .layers,.has-health .summary{bottom:166px}
+  .has-health .cond{max-height:calc(100% - 230px)}
+}
+@media (max-width:699px){
+  .cond{padding:10px 12px}
+  .cond .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .cond .chip{flex:none}
+  .cond .fx,.cond .ghost-t{display:none}
+  .cond h2{margin-top:6px}
+  .cond .more{margin:0}
+}
+
+/* condition card: a slim bar until Details is opened */
+.cond .cond-head{display:flex;align-items:center;gap:10px;margin-top:8px}
+.cond .cond-head h2{flex:1;margin:0}
+.cond .cond-more{height:36px;min-width:44px;padding:0 12px;border:1px solid #c23b44;border-radius:8px;font-size:12px;flex:none}
+.cond:not(.open) #cond-sum,.cond:not(.open) .fx,.cond:not(.open) .more,.cond:not(.open) .ghost-t{display:none!important}
+.cond:not(.open){padding-bottom:10px}
+@media (max-width:699px){ .cond.open .fx,.cond.open .ghost-t{display:block} .cond.open .ghost-t{display:inline-flex} }
+.cond .cond-ok{height:36px;min-width:44px;padding:0 16px;border-radius:8px;font-size:12px;flex:none;background:#b3343c;color:#fff;border:1px solid #b3343c}
+.cond .cond-ok:hover{background:#c63f48}

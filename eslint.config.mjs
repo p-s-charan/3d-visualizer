@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Bundled 3D viewer, built by scripts/build-viewer.mjs:
+    "src/lib/anatomy/viewer3d.gen.js",
   ]),
 ]);
 
