@@ -9,6 +9,8 @@ export const metadata: Metadata = {
   title: "3D Visualizer · interactive 3D models",
   description: "Type any body part or machine and get a 3D model you can rotate, cut open and explore, with clickable parts and animated flow.",
   appleWebApp: { capable: true, title: "3D Visualizer", statusBarStyle: "default" },
+  // Safari's own name for it: opened from the iPhone Home Screen, the site runs without the browser bars
+  other: { "apple-mobile-web-app-capable": "yes" },
 };
 
 export const viewport: Viewport = {
