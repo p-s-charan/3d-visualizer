@@ -1,0 +1,14 @@
+# send only what the site needs (the raw BodyParts3D download stays on the laptop)
+/data/*
+!/data/bp3d
+/data/bp3d/*
+!/data/bp3d/catalog.json
+!/data/bp3d/mesh
+.env*
+!.env.example
+.cache
+.next
+screenshots
+node_modules
+Start Anatomy.bat
+*.tsbuildinfo

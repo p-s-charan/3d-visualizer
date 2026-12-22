@@ -2,7 +2,7 @@
 
 > This project is vibecoded: built by describing what I wanted to an AI coding assistant (Claude) rather than writing the code by hand.
 
-Live site: https://3d-visualizer.vercel.app (link added once deployed)
+Live site: https://3d-visualizer-nine.vercel.app
 
 Type any human body part or machine ("human heart", "jet engine", "knee joint") and the app asks Google Gemini to build a 3D model of it. The model opens in a full-screen, touch-friendly iframe: drag to rotate it all the way round, pinch or scroll to zoom, open or close the cutaway, tap parts to read about them, and watch the animated flow (blood, air, fuel) run through it.
 
