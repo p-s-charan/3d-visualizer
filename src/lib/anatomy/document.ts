@@ -66,6 +66,7 @@ if (window.top === window) { const m = document.createElement("meta"); m.name = 
   <div class="corner hint">Drag or slide Turn to rotate 360° · pinch or scroll to zoom · tap a part</div>
   <div class="corner readout" id="readout" aria-live="polite"></div>${scene.credit ? `
   <div class="corner credit">${esc(scene.credit)}</div>` : ""}
+  <div class="tap-hint" aria-hidden="true">Tap any part to see its name</div>
   <p class="summary">${esc(scene.summary)}</p>
   <section class="cond" id="cond" aria-live="polite">
     <div class="chips" id="cond-chips" role="group" aria-label="Conditions"></div>
@@ -84,11 +85,11 @@ if (window.top === window) { const m = document.createElement("meta"); m.name = 
     <p class="pearl" id="info-pearl" hidden></p>
     <p class="sick-note" id="info-sick" hidden></p>
     <div class="acts">
-      <button class="btn act" id="act-hide" type="button" title="Peel this part away to see what lies beneath">${icon('<path d="M3 3l18 18"/><path d="M10.6 6.1A10 10 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-2.4 3M6.6 6.6C4.3 8.1 3 12 3 12s4 6 9 6c1.6 0 3-.4 4.3-1.1"/>')}<span>Hide part</span></button>
-      <button class="btn act" id="act-xray" type="button" aria-pressed="false" title="Make this part see-through to see what lies behind it">${icon('<circle cx="12" cy="12" r="8" stroke-dasharray="2.5 2.5"/><circle cx="12" cy="12" r="3"/>')}<span>Fade part</span></button>
-      <button class="btn act detail" id="act-detail" type="button" hidden title="Open a 3D model of just this part with every textbook landmark labelled">${icon('<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/>')}<span>Inspect in Detail →</span></button>
-      <button class="btn act" id="act-only" type="button" title="Show only this part">${icon('<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>')}<span>Only this</span></button>
-      <button class="btn act" id="act-reset" type="button" hidden title="Bring back every hidden or faded part">${icon('<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/>')}<span>Reset all</span></button>
+      <button class="btn act" id="act-hide" data-s="Hide" type="button" title="Peel this part away to see what lies beneath">${icon('<path d="M3 3l18 18"/><path d="M10.6 6.1A10 10 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-2.4 3M6.6 6.6C4.3 8.1 3 12 3 12s4 6 9 6c1.6 0 3-.4 4.3-1.1"/>')}<span>Hide part</span></button>
+      <button class="btn act" id="act-xray" data-s="Fade" type="button" aria-pressed="false" title="Make this part see-through to see what lies behind it">${icon('<circle cx="12" cy="12" r="8" stroke-dasharray="2.5 2.5"/><circle cx="12" cy="12" r="3"/>')}<span>Fade part</span></button>
+      <button class="btn act detail" id="act-detail" data-s="Inspect" type="button" hidden title="Open a 3D model of just this part with every textbook landmark labelled">${icon('<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/>')}<span>Inspect in Detail →</span></button>
+      <button class="btn act" id="act-only" data-s="Isolate" type="button" title="Show only this part">${icon('<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>')}<span>Only this</span></button>
+      <button class="btn act" id="act-reset" data-s="Reset" type="button" hidden title="Bring back every hidden or faded part">${icon('<path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/>')}<span>Reset all</span></button>
     </div>
     <div class="nav">
       <button class="btn" id="info-prev" type="button" aria-label="Previous part">${icon('<path d="M15 6l-6 6 6 6"/>')}</button>
@@ -118,11 +119,11 @@ if (window.top === window) { const m = document.createElement("meta"); m.name = 
       <button class="btn" type="button" data-level="basic" aria-pressed="true" title="Core landmarks only">Basic</button>
       <button class="btn" type="button" data-level="advanced" aria-pressed="false" title="Every labelled part, small branches too">Detailed</button>
     </div>
-    <button class="btn" id="btn-parts" type="button" aria-label="Parts list">${icon('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>')}</button>
+    <button class="btn" id="btn-parts" type="button" aria-label="Parts list">${icon('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>')}<span class="ph">Parts</span></button>
     <button class="btn" id="btn-out" type="button" aria-label="Zoom out">${icon('<path d="M5 12h14"/>')}</button>
     <button class="btn" id="btn-in" type="button" aria-label="Zoom in">${icon('<path d="M12 5v14M5 12h14"/>')}</button>
     <button class="btn" id="btn-more" type="button" aria-expanded="false" aria-label="More controls">${icon('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>')}<span>More</span></button>
-    <button class="btn" id="btn-fit" type="button" aria-label="Reset view">${icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>')}</button>
+    <button class="btn" id="btn-fit" type="button" aria-label="Reset view"><i class="dk">${icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>')}</i><i class="ph">${icon('<circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5"/>')}</i><span class="ph">Recentre</span></button>
     </div>
   </div>
 </div>

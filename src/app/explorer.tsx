@@ -44,11 +44,12 @@ function readRecent(): Entry[] {
 }
 
 type ViewMode = "textbook" | "tap";
+const PHONE = "(max-width: 767px), (max-height: 500px)";
 /** Textbook overview on computers and tablets, Tap to identify on phones, unless the visitor picked one */
 function defaultMode(): ViewMode {
   const saved = localStorage.getItem("anatomy:mode");
   if (saved === "textbook" || saved === "tap") return saved;
-  return matchMedia("(max-width: 767px), (max-height: 500px)").matches ? "tap" : "textbook";
+  return matchMedia(PHONE).matches ? "tap" : "textbook";
 }
 
 const crumbTitle = (q: string) =>
@@ -75,6 +76,25 @@ export default function Explorer() {
     try { localStorage.setItem("anatomy:mode", m); } catch {}
   };
   const [immersive, setImmersive] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const appRef = useRef<HTMLDivElement>(null);
+  /** tells the figure how much of it the floating phone header and the phone's safe areas cover */
+  const sendChrome = useCallback(() => {
+    if (!appRef.current) return;
+    const cs = getComputedStyle(appRef.current);
+    const phone = matchMedia(PHONE).matches;
+    frameRef.current?.contentWindow?.postMessage({
+      type: "anatomy:chrome",
+      full: immersive,
+      top: phone ? (parseFloat(cs.paddingTop) || 0) + (immersive ? 0 : 56) : 0,
+      bottom: phone ? parseFloat(cs.paddingBottom) || 0 : 0,
+    }, "*");
+  }, [immersive]);
+  useEffect(() => {
+    sendChrome();
+    addEventListener("resize", sendChrome);
+    return () => removeEventListener("resize", sendChrome);
+  }, [sendChrome]);
   const [now, setNow] = useState(0);
   const viewerRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -260,6 +280,15 @@ export default function Explorer() {
     return () => clearInterval(t);
   }, [state.kind]);
 
+  // ---------- phones: the browser's own bars take the viewer's dark colour while a model is open
+  useEffect(() => {
+    if (state.kind !== "ready" || !matchMedia(PHONE).matches) return;
+    const metas = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')];
+    const before = metas.map((m) => m.content);
+    metas.forEach((m) => { m.content = "#0b0b0d"; });
+    return () => metas.forEach((m, i) => { m.content = before[i]; });
+  }, [state.kind]);
+
   // ---------- full screen
   const toggleImmersive = useCallback(async () => {
     const el = viewerRef.current;
@@ -312,7 +341,7 @@ export default function Explorer() {
   const elapsed = loading ? Math.max(0, Math.round(((now || state.started) - state.started) / 1000)) : 0;
 
   return (
-    <div className={`app ${immersive ? "immersive" : ""}`}>
+    <div className={`app ${immersive ? "immersive" : ""} ${state.kind === "ready" ? "viewing" : ""}`} ref={appRef}>
       <header className="bar">
         <button className="brand" onClick={home} aria-label="Home">
           <IsoMark />
@@ -369,7 +398,8 @@ export default function Explorer() {
               ))}
             </div>
             <h1>See inside anything.</h1>
-            <p className="lede">
+            <p className="lede phone-only">Type any body part or machine, or start with one of these.</p>
+            <p className="lede wide-only">
               Type a body part or a machine. Gemini builds a 3D model you can spin all the way round, cut open, and explore
               with clickable parts, callout lines and animated flow. Searches you have made before open instantly from the local cache.
             </p>
@@ -470,6 +500,37 @@ export default function Explorer() {
                 <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
               </button>
             </div>
+            {/* phones: a slim header floating over the model instead of the site bar and the row above */}
+            <div className="phone-head">
+              <button
+                type="button"
+                className="round"
+                aria-label={crumb ? `Back to ${crumbTitle(crumb)}` : "Back to search"}
+                onClick={() => (crumb && norm(crumb) !== norm(state.entry.query) ? run(crumb, { from: null }) : home())}
+              >
+                <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg>
+              </button>
+              {/* long formal titles do not fit a phone: show what was searched for instead */}
+              <h1>{state.entry.title.length > 26 && state.entry.query.length < state.entry.title.length ? crumbTitle(state.entry.query) : state.entry.title}</h1>
+              <button type="button" className="round" onClick={toggleImmersive} aria-label="Full screen">
+                <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+              </button>
+              <button type="button" className="round" onClick={() => setMenu(!menu)} aria-label="Menu" aria-expanded={menu}>
+                <svg viewBox="0 0 24 24"><path d="M5 8h14M5 16h14" /></svg>
+              </button>
+              {menu && (
+                <>
+                  <button type="button" className="phone-veil" aria-label="Close menu" onClick={() => setMenu(false)} />
+                  <div className="phone-menu">
+                    <ModeToggle mode={mode} onPick={(m) => { pickMode(m); setMenu(false); }} />
+                    <button type="button" onClick={() => { setMenu(false); exportSheet(false); }}>Save labelled image</button>
+                    <button type="button" onClick={() => { setMenu(false); exportSheet(true); }}>Save blank worksheet</button>
+                    <button type="button" onClick={() => { setMenu(false); run(state.entry.query, { force: true, push: false }); }}>Build this model again</button>
+                    <button type="button" onClick={() => { setMenu(false); home(); }}>Search for something else</button>
+                  </div>
+                </>
+              )}
+            </div>
             <div className="viewer" ref={viewerRef}>
               <iframe
                 ref={frameRef}
@@ -478,6 +539,7 @@ export default function Explorer() {
                 onLoad={(e) => {
                   e.currentTarget.contentWindow?.postMessage({ type: "anatomy:theme", theme }, "*");
                   e.currentTarget.contentWindow?.postMessage({ type: "anatomy:mode", mode }, "*");
+                  sendChrome();
                 }}
                 title={`${state.entry.title}, interactive cutaway`}
                 sandbox="allow-scripts"

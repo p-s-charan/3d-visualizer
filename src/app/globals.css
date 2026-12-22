@@ -166,33 +166,66 @@ a{color:inherit}
 .modes.compact button{padding:6px 9px;font-size:12.5px}
 /* status and error text wraps instead of running off narrow screens */
 .status h2,.status p{overflow-wrap:anywhere}
+.phone-head,.phone-only{display:none}
 @media (max-width:767px),(max-height:500px){
-  /* phones: logo, search and theme on one row, title and actions tight, so the model gets the screen */
-  .bar{flex-wrap:nowrap;padding:6px 8px;gap:6px}
-  .search{order:0;flex:1 1 auto;min-width:0;height:42px}
+  .phone-only{display:block}
+  .wide-only{display:none}
+  .bar{flex-wrap:nowrap;height:auto;padding:8px 12px;gap:8px;border:0}
+  .search{order:0;flex:1 1 auto;min-width:0;height:48px;border-radius:24px;padding:0 5px 0 15px}
   .search input{min-width:0;text-overflow:ellipsis}
-  .search button[type="submit"]{padding:0 12px}
+  .search button[type="submit"]{height:38px;padding:0 15px;border-radius:19px}
   .brand{padding:4px 2px}
   .brand span{display:none}
-  .viewer-wrap{padding:4px 6px 6px;gap:4px}
-  .viewer-head{flex-wrap:wrap;row-gap:4px;min-height:0}
-  .viewer-head > h1,.viewer-head > .crumbs{flex:1 1 100%;order:-2;font-size:15px}
-  .viewer-head > .badge,.viewer-head .spacer,.hide-sm{display:none}
-  .viewer-head .ghost.sm:not(.hide-sm),.viewer-head .export summary{height:36px;padding:0 9px;font-size:12.5px;display:inline-flex;align-items:center}
-  .viewer-head .export summary .wide-only{display:none}
-  .viewer-head{column-gap:6px}
-  .viewer-head .icon{width:36px;height:36px;margin-left:auto}
-  .crumbs button{max-width:40%;overflow:hidden;text-overflow:ellipsis}
-  .viewer{height:calc(100dvh - 128px);border-radius:12px}
-  .export .menu{right:auto;left:0;width:min(270px,calc(100vw - 24px))}
-}
-@media (max-height:500px) and (orientation:landscape){
-  .viewer-head{display:none}
-  .viewer{height:calc(100dvh - 62px)}
-}
-@media (max-width:767px){
-  /* the export menu hangs off the whole header row, so it never runs past the screen edge */
-  .viewer-head{position:relative}
-  .export{position:static}
-  .export .menu{left:4px;right:auto}
+
+  /* home: headline first, then a neat two-column start */
+  .home{display:flex;flex-direction:column;padding:22px 16px 40px}
+  .home h1{order:-3;margin:0 0 8px;font-size:34px}
+  .home .lede{order:-2;margin:0 0 20px;font-size:15px}
+  .quick{order:-1;display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 22px}
+  .quick .quick-k{display:none}
+  .pill{min-height:62px;padding:0 16px;border-radius:18px;font-size:15px;line-height:1.2;text-align:left;justify-content:space-between}
+  .pill .dot{flex:none}
+  .pill:last-child:nth-child(even){grid-column:1/-1}
+  .home > .modes{order:0;display:flex;margin:0;padding:4px;border-radius:16px}
+  .home > .modes .quick-k{display:none}
+  .home > .modes button{flex:1;min-height:42px;border-radius:12px;font-size:14px}
+  .home h2{margin:26px 0 10px;order:1;font:600 15px/1.2 var(--sans);letter-spacing:-.01em;text-transform:none;color:var(--strong)}
+  .home h2 ~ *{order:1}
+  .chips{flex-wrap:nowrap;overflow-x:auto;margin:0 -16px;padding:4px 16px 10px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{flex:none;min-height:44px;padding:0 16px}
+  .recent{grid-template-columns:minmax(0,1fr);gap:8px}
+  .card{min-height:62px;padding:11px 48px 11px 16px;border-radius:16px}
+  .card .t,.card .m{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .card .m{font-family:var(--sans);font-size:12.5px}
+  .recent .x{top:50%;right:4px;width:44px;height:44px;margin-top:-22px}
+
+  /* a model is open: it fills the screen */
+  .viewing .bar,.viewing .viewer-head{display:none}
+  .viewing .viewer-wrap{padding:0}
+  .viewing .viewer{position:fixed;inset:0;z-index:20;height:100dvh;border-radius:0;box-shadow:none;background:#101013}
+  .viewing .viewer iframe{background:#101013}
+  html:has(.viewing),body:has(.viewing){background:#0b0b0d;overflow:hidden}
+  .phone-head{position:fixed;z-index:30;top:0;left:0;right:0;display:flex;align-items:center;gap:8px;pointer-events:none;
+    padding:calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 18px calc(12px + env(safe-area-inset-left));
+    background:linear-gradient(#0b0b0dcc,#0b0b0d00)}
+  .phone-head > *{pointer-events:auto}
+  .phone-head h1{flex:1;min-width:0;margin:0;padding:0 2px;font-size:16px;line-height:1.2;font-weight:600;letter-spacing:-.01em;color:#fff;text-shadow:0 1px 6px #000a;pointer-events:none;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .round,.exit{flex:none;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:#26262bb8;color:#f2f2f4;
+    box-shadow:0 0 0 1px #ffffff14;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+  .round:active{background:#3a3a40}
+  .round svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .round:first-child svg{margin-left:-2px}
+  .exit{top:calc(8px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));font-size:22px;line-height:1}
+  .immersive .phone-head{display:none}
+  .phone-veil{position:fixed;inset:0;border:0;background:#0006}
+  .phone-menu{position:absolute;top:calc(100% - 10px);right:12px;width:min(290px,calc(100vw - 24px));padding:8px;border-radius:22px;background:#1d1d21f2;color:#f2f2f4;
+    box-shadow:0 0 0 1px #ffffff14,0 18px 50px #000b;backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+  .phone-menu > button{display:block;width:100%;min-height:48px;padding:0 12px;border:0;border-radius:13px;background:none;text-align:left;font-size:15px}
+  .phone-menu > button:active{background:#ffffff14}
+  .phone-menu .modes{display:flex;margin-bottom:6px;padding:4px;border-radius:15px;background:#ffffff0f;box-shadow:none}
+  .phone-menu .modes .quick-k{display:none}
+  .phone-menu .modes button{flex:1;min-height:42px;padding:0 4px;border-radius:12px;font-size:12.5px;color:#a9a9b0}
+  .phone-menu .modes button[aria-pressed="true"]{background:#fff;color:#111}
 }

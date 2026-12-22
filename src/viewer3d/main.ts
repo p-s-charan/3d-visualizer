@@ -617,9 +617,64 @@ function homeDistance(radius = view.radius) {
   const fitW = radius / Math.sin(hfov / 2);
   return Math.max(fitH, fitW) * 0.92;
 }
+/* phones: the model fills the screen edge to edge, and the controls float over it */
+const phoneMq = matchMedia("(max-width:767px),(max-height:500px)");
+/** what the page around the figure covers: its floating header and the phone's own safe areas */
+const cover = { top: 0, bottom: 0, full: false };
+const onSide = () => stage.clientWidth > stage.clientHeight; // held sideways: the bar stands at the left edge
+const coverTop = () => (onSide() ? 24 : cover.top + 6);
+const coverDock = () => cover.bottom + (onSide() ? 12 : cover.full ? 66 : 80);
 function computeHome() {
   const dir = new THREE.Vector3(0.62, 0.38, 1).normalize();
+  home.target.copy(view.center);
+  if (phoneMq.matches) { computePhoneHome(dir); return; }
   home.pos.copy(view.center).addScaledVector(dir, homeDistance());
+}
+/** Closest view that still shows every part, from the real outline rather than a loose sphere round it. */
+function computePhoneHome(dir: THREE.Vector3) {
+  const W = stage.clientWidth, H = stage.clientHeight;
+  const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(right);
+  const pts: [number, number, number][] = [];
+  const box = new THREE.Box3(), c = new THREE.Vector3();
+  for (const p of parts) {
+    box.setFromObject(p.group);
+    if (box.isEmpty()) continue;
+    for (let i = 0; i < 8; i++) {
+      c.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(view.center);
+      pts.push([c.dot(right), c.dot(up), c.dot(dir)]);
+    }
+  }
+  if (!pts.length) { home.pos.copy(view.center).addScaledVector(dir, homeDistance()); return; }
+  const mid = (k: 0 | 1) => (Math.min(...pts.map((q) => q[k])) + Math.max(...pts.map((q) => q[k]))) / 2;
+  const mx = mid(0), my = mid(1);
+  const tanV = Math.tan((camera.fov * Math.PI) / 360);
+  const free = Math.max(H * 0.5, H - coverTop() - coverDock() - 16);
+  const tv = tanV * (free / H), th = tanV * ((W - 20) / H);
+  let d = 0;
+  for (const [x, y, z] of pts) d = Math.max(d, z + Math.abs(x - mx) / th, z + Math.abs(y - my) / tv);
+  home.target.addScaledVector(right, mx).addScaledVector(up, my);
+  home.pos.copy(home.target).addScaledVector(dir, clamp(d, controls.minDistance, controls.maxDistance));
+}
+/** Slides the picture so the model sits in the middle of what the header, bar and cards leave free. */
+const slide = { x: 0, y: 0, tx: 0, ty: 0 };
+function aimSlide() {
+  slide.tx = slide.ty = 0;
+  if (!phoneMq.matches) return;
+  const H = stage.clientHeight;
+  const open = document.querySelector<HTMLElement>(".tools.open") ?? document.querySelector<HTMLElement>(".info.show, .cond.show, .layers.show, .legend.show");
+  const side = !!open && onSide();
+  const low = open && !side ? open.offsetHeight + cover.bottom + 8 : coverDock();
+  slide.ty = Math.min(H * 0.27, (low - coverTop()) / 2);
+  if (open && side) slide.tx = open.offsetWidth / 2;
+}
+function applySlide(dt: number) {
+  const k = 1 - Math.exp(-dt * 9);
+  slide.x += (slide.tx - slide.x) * k; slide.y += (slide.ty - slide.y) * k;
+  if (Math.abs(slide.tx - slide.x) < 0.2) slide.x = slide.tx;
+  if (Math.abs(slide.ty - slide.y) < 0.2) slide.y = slide.ty;
+  if (!slide.x && !slide.y) { if (camera.view?.enabled) camera.clearViewOffset(); return; }
+  const W = stage.clientWidth, H = stage.clientHeight;
+  camera.setViewOffset(W, H, slide.x, slide.y, W, H);
 }
 
 /* ---------------- labels, pins and callout lines */
@@ -702,6 +757,7 @@ function buildChrome() {
   infoLeader.setAttribute("class", "leader on info-leader");
   overlay.append(infoLeader);
   legend.append(ol);
+  sheetHead(legend, "Parts");
 }
 
 const v3 = new THREE.Vector3();
@@ -873,7 +929,10 @@ function layoutLabels() {
     // Numbered pins: start at each part's point, then push overlapping pins
     // apart so every number stays readable and tappable; a short line ties a
     // moved pin back to its point.
-    const shown = labeled.filter((p) => labelsOn && !p.screen.behind && present(p));
+    // phones: a part that is off the screen has no pin, so none pile up along the edges
+    const phone = phoneMq.matches;
+    const inView = (p: PartRT) => !phone || (p.screen.x > 4 && p.screen.x < W - 4 && p.screen.y > coverTop() && p.screen.y < H - coverDock() + 8);
+    const shown = labeled.filter((p) => labelsOn && !p.screen.behind && present(p) && inView(p));
     const pos = new Map(shown.map((p) => [p, { x: p.screen.x, y: p.screen.y }]));
     const MIN = 31; // pin 24px + its 3px tap margin on each side
     for (let it = 0; it < 24; it++) {
@@ -899,7 +958,7 @@ function layoutLabels() {
       P.classList.toggle("off", !at);
       if (!at) { p.leader!.setAttribute("d", ""); p.tip!.setAttribute("r", "0"); continue; }
       at.x = clamp(at.x, 14, W - 14);
-      at.y = clamp(at.y, 40, H - 120);
+      at.y = phone ? clamp(at.y, coverTop() + 14, Math.max(60, H - coverDock() - 6)) : clamp(at.y, 40, H - 120);
       P.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px)`;
       P.classList.toggle("dim", p.occluded && p !== selected);
       P.style.zIndex = String(1000 - Math.round(p.screen.z));
@@ -1002,7 +1061,10 @@ function showFacts(p: PartRT) {
   pearl.textContent = f.clinical ?? "";
   pearl.hidden = !f.clinical;
   const more = document.getElementById("info-more");
-  if (more) more.hidden = dl.hidden && pearl.hidden;
+  if (phoneMq.matches) { factsOpen = false; info.scrollTop = 0; syncDrawer(); }
+  // a phone card shows two lines of the description: "Read more" also opens the rest of a longer one
+  const desc = $("#info-desc");
+  if (more) more.hidden = dl.hidden && pearl.hidden && !(phoneMq.matches && desc.scrollHeight > desc.clientHeight + 2);
 }
 /* the key facts drawer: open on wide screens, folded on phones until asked for */
 let factsOpen = innerWidth >= 768 && innerHeight >= 500;
@@ -1011,7 +1073,7 @@ function syncDrawer() {
   const more = document.getElementById("info-more");
   if (!more) return;
   more.setAttribute("aria-expanded", String(factsOpen));
-  more.querySelector("span")!.textContent = factsOpen ? "Hide key facts" : "Key facts: origin, supply, clinical";
+  more.querySelector("span")!.textContent = phoneMq.matches ? (factsOpen ? "Show less" : "Read more") : factsOpen ? "Hide key facts" : "Key facts: origin, supply, clinical";
 }
 document.getElementById("info-more")?.addEventListener("click", () => { factsOpen = !factsOpen; syncDrawer(); });
 syncDrawer();
@@ -1052,6 +1114,7 @@ function select(p: PartRT | null, fromUi = false, face = false) {
       if (condition && p.sick) sickNote.innerHTML = `<b></b> <span></span>`, sickNote.querySelector("b")!.textContent = condition.name + ":", sickNote.querySelector("span")!.textContent = p.sick.note;
     }
     info.classList.add("show");
+    document.querySelector(".tap-hint")?.remove();
     document.getElementById("cond")?.classList.remove("show");
     const world = p.center.clone();
     model.localToWorld(world);
@@ -1114,6 +1177,7 @@ function syncDissect() {
     $("#act-hide").setAttribute("aria-pressed", String(selected.hidden));
     $("#act-xray").setAttribute("aria-pressed", String(selected.xray));
     $("#act-xray").querySelector("span")!.textContent = selected.xray ? "Make solid" : "Fade part";
+    $("#act-xray").dataset.s = selected.xray ? "Solid" : "Fade";
   }
   const reset = document.getElementById("act-reset");
   if (reset) reset.hidden = !changed && !layerAlpha.size;
@@ -1299,7 +1363,8 @@ function frameSick() {
   const dir = camera.position.clone().sub(controls.target).normalize();
   // the card covers the lower part of the screen: lift the region above it
   const H = stage.clientHeight;
-  const card = document.getElementById("cond")?.offsetHeight ?? 0;
+  // (phones slide the whole picture up instead)
+  const card = phoneMq.matches ? 0 : document.getElementById("cond")?.offsetHeight ?? 0;
   const perPx = (2 * d * Math.tan((camera.fov * Math.PI) / 360)) / H;
   const up = camera.up.clone().normalize();
   const tgt = ctr.clone().addScaledVector(up, -(card * 0.5) * perPx);
@@ -1726,6 +1791,7 @@ function setMode(m: "textbook" | "tap", tell = false) {
   b.setAttribute("aria-label", labelsOn ? "Textbook overview: every label shown. Switch to Tap to identify" : "Tap to identify: labels hidden. Switch to Textbook overview");
   b.title = labelsOn ? "Textbook overview (tap for Tap to identify)" : "Tap to identify (tap for Textbook overview)";
   b.querySelector("span")!.textContent = labelsOn ? "Labels" : "Tap mode";
+  if (phoneMq.matches) b.querySelector("span")!.textContent = "Labels";
   if (tell) parent.postMessage({ type: "anatomy:mode", mode: m }, "*");
 }
 $("#btn-labels").addEventListener("click", () => setMode(labelsOn ? "tap" : "textbook", true));
@@ -1744,7 +1810,50 @@ toolsEl.addEventListener("click", (e) => {
   if (!b || !toolsEl.classList.contains("open") || b.id === "btn-more" || b.id === "btn-in" || b.id === "btn-out") return;
   setSheet(false);
 });
-canvas.addEventListener("pointerdown", () => setSheet(false));
+canvas.addEventListener("pointerdown", () => { setSheet(false); if (phoneMq.matches) legend.classList.remove("show"); });
+/* phones: region pills and the model's credit live in the sheet, not on top of the model */
+const creditEl = document.createElement("p");
+creditEl.className = "sheet-credit";
+creditEl.textContent = data.credit ?? "";
+creditEl.hidden = !data.credit;
+toolsEl.append(creditEl);
+function placeRegions() {
+  if (!pillsEl.childElementCount) return;
+  if (phoneMq.matches) toolsEl.prepend(pillsEl); else stage.append(pillsEl);
+}
+placeRegions();
+phoneMq.addEventListener("change", () => { placeRegions(); setSheet(false); setMode(labelsOn ? "textbook" : "tap"); syncDrawer(); });
+// the first-time hint goes for good once read or once a part was tapped
+const tapHint = document.querySelector<HTMLElement>(".tap-hint");
+tapHint?.addEventListener("animationend", () => tapHint.remove());
+/* phones: a grab bar on every sheet; swipe down puts it away, swipe up on a part card opens the rest */
+function swipeable(el: HTMLElement | null, close: () => void, more?: () => void) {
+  if (!el) return;
+  let y0 = 0, x0 = 0, top = false;
+  el.addEventListener("touchstart", (e) => {
+    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX;
+    top = el.scrollTop <= 0 && !(e.target as HTMLElement).closest("input");
+  }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (!phoneMq.matches || !top) return;
+    const dy = e.changedTouches[0].clientY - y0, dx = e.changedTouches[0].clientX - x0;
+    if (Math.abs(dy) < 48 || Math.abs(dy) < Math.abs(dx) * 1.5) return;
+    if (dy > 0) close(); else more?.();
+  }, { passive: true });
+}
+swipeable(info, () => { if (factsOpen) { factsOpen = false; syncDrawer(); } else select(null); }, () => { factsOpen = true; syncDrawer(); });
+swipeable(layersEl, () => layersEl?.classList.remove("show"));
+swipeable(legend, () => legend.classList.remove("show"));
+swipeable(toolsEl, () => setSheet(false), () => setSheet(true));
+function sheetHead(el: HTMLElement | null, name: string) {
+  if (!el) return;
+  const head = document.createElement("div");
+  head.className = "sheet-head";
+  head.innerHTML = `<b>${name}</b><button class="btn" type="button" aria-label="Close ${name.toLowerCase()}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+  head.querySelector("button")!.addEventListener("click", () => el.classList.remove("show"));
+  el.prepend(head);
+}
+sheetHead(layersEl, "Layers");
 // until the page says otherwise: phones and short screens open on Tap to identify
 setMode(innerWidth < 768 || innerHeight < 500 ? "tap" : "textbook");
 $("#btn-parts").addEventListener("click", () => { legend.classList.toggle("show"); layersEl?.classList.remove("show"); });
@@ -1789,19 +1898,29 @@ function applyTheme(t: string) {
 addEventListener("message", (e) => {
   if (e.data && e.data.type === "anatomy:theme") applyTheme(e.data.theme);
   if (e.data && e.data.type === "anatomy:mode" && (e.data.mode === "tap" || e.data.mode === "textbook")) setMode(e.data.mode);
+  if (e.data && e.data.type === "anatomy:chrome") {
+    const px = (v: unknown) => clamp(Number(v) || 0, 0, 200);
+    cover.top = px(e.data.top); cover.bottom = px(e.data.bottom); cover.full = !!e.data.full;
+    stage.classList.toggle("full", cover.full);
+    stage.style.setProperty("--safe-b", `${cover.bottom}px`);
+    stage.style.setProperty("--safe-t", `${cover.top}px`);
+    if (phoneMq.matches) rehome();
+  }
   if (e.data && e.data.type === "anatomy:export") {
     const blank = !!e.data.blank;
     // a sheet always carries its labels, also when they are switched off on screen (Tap to identify)
     const tap = !labelsOn;
     try {
-      if (tap) { labelsOn = true; stage.classList.add("exporting"); stage.classList.remove("no-labels"); layoutLabels(); layoutLabels(); }
+      stage.classList.add("exporting");
+      if (tap) { labelsOn = true; stage.classList.remove("no-labels"); layoutLabels(); layoutLabels(); }
       const url = exportPng(blank);
       const base = data.title.replace(/[^\w\s-]+/g, "").trim().replace(/\s+/g, "-") || "anatomy";
       parent.postMessage({ type: "anatomy:exported", url, name: `${base}-${blank ? "worksheet" : "labeled"}.png` }, "*");
     } catch (err) {
       parent.postMessage({ type: "anatomy:exported", error: String((err as Error)?.message ?? err) }, "*");
     } finally {
-      if (tap) { labelsOn = false; stage.classList.add("no-labels"); stage.classList.remove("exporting"); layoutLabels(); }
+      if (tap) { labelsOn = false; stage.classList.add("no-labels"); layoutLabels(); }
+      stage.classList.remove("exporting");
     }
   }
 });
@@ -1942,7 +2061,7 @@ function resize() {
   if (W === lastW && H === lastH) return;
   const first = !lastW;
   lastW = W; lastH = H;
-  wide = W >= 760;
+  wide = W >= 760 && !phoneMq.matches;
   stage.classList.toggle("wide", wide);
   $("#btn-parts").hidden = wide;
   renderer.setSize(W, H, false);
@@ -1950,18 +2069,24 @@ function resize() {
   controls.handleResize();
   camera.aspect = W / H;
   camera.updateProjectionMatrix();
-  const prevHome = home.pos.distanceTo(home.target);
-  computeHome();
   if (first) {
+    computeHome();
     camera.position.copy(home.pos);
     controls.target.copy(home.target);
-  } else if (prevHome > 0) {
-    // keep the user's angle, rescale the distance to the new size
-    const k = home.pos.distanceTo(home.target) / prevHome;
-    camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
-  }
+  } else rehome();
   controls.update();
   fitHint();
+}
+/** The room for the model changed: keep the student's angle and zoom, on the new fit. */
+function rehome() {
+  if (!lastW) return;
+  const prevHome = home.pos.distanceTo(home.target), prevT = home.target.clone();
+  computeHome();
+  if (!prevHome) return;
+  const k = home.pos.distanceTo(home.target) / prevHome;
+  const off = camera.position.clone().sub(controls.target).multiplyScalar(k);
+  if (controls.target.distanceTo(prevT) < 1e-3) controls.target.copy(home.target);
+  camera.position.copy(controls.target).add(off);
 }
 new ResizeObserver(resize).observe(stage);
 /** The corner hint never runs under the toolbar: it shortens, then hides, as the window narrows. */
@@ -2000,6 +2125,8 @@ function loop(now: number) {
     camera.position.copy(controls.target).add(off);
   }
   controls.update();
+  if (frame % 6 === 0) aimSlide();
+  applySlide(dt);
   // once the model has come to rest at a new angle, move the label points to what is
   // now in front (the femur's label goes to its back when you look from behind)
   if (!camPrev.equals(camera.position)) { camPrev.copy(camera.position); lastMove = now; }
