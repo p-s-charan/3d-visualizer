@@ -162,3 +162,4 @@ const by = {};
 for (const c of catalog) by[c.cls] = (by[c.cls] ?? 0) + 1;
 console.log(`${catalog.length} structures, ${compounds.length} groups, ${(bytes / 1e6).toFixed(1)} MB of meshes`);
 console.log(by);
+console.log("Then run: node scripts/split-ventricles.mjs (splits the ventricle wall into left and right)");

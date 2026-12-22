@@ -4,9 +4,9 @@
     "query": "human heart",
     "title": "Human Heart",
     "summary": "The heart is a four-chambered muscular organ located in the middle mediastinum that propels blood through the pulmonary and systemic circulatory loops. Its internal structure includes muscular walls, fibrous valves, papillary muscles, and an extensive coronary vasculature.",
-    "parts": 19,
+    "parts": 21,
     "model": "gemini-3.6-flash",
-    "createdAt": 1797792815047
+    "createdAt": 1797867834580
   },
   {
     "id": "d7916b2fd054736a",
@@ -15,7 +15,7 @@
     "summary": "The knee joint is a complex modified hinge joint framing the articulation between the distal femur, proximal tibia, and patella. It relies heavily on internal cruciate ligaments, collaterals, and menisci for stability during weight-bearing movement.",
     "parts": 25,
     "model": "gemini-3.6-flash",
-    "createdAt": 1797792814957
+    "createdAt": 1797867725861
   },
   {
     "id": "0c44e2a49d676985",
@@ -24,7 +24,7 @@
     "summary": "The central processing organ of the human nervous system, housed within the neurocranium. It controls somatic, autonomic, and higher cognitive functions via interconnected cortical lobes, subcortical nuclei, the brainstem, and cerebellum.",
     "parts": 21,
     "model": "gemini-3.6-flash",
-    "createdAt": 1797792815111
+    "createdAt": 1797867726044
   },
   {
     "id": "386ec97410f45315",
@@ -33,7 +33,7 @@
     "summary": "The paired respiratory organs situated within the thoracic cavity, responsible for gas exchange between inhaled air and the pulmonary circulation, supplied by the tracheobronchial tree and pulmonary vessels.",
     "parts": 14,
     "model": "gemini-3.8-flash",
-    "createdAt": 1797792815186
+    "createdAt": 1797867726313
   },
   {
     "id": "d2755d0cc8786788",
@@ -43,5 +43,23 @@
     "parts": 14,
     "model": "gemini-3.6-flash",
     "createdAt": 1797786306646
+  },
+  {
+    "id": "f464e6d6ae2a6043",
+    "query": "upper limb",
+    "title": "Musculoskeletal and Neurovascular Anatomy of the Upper Limb",
+    "summary": "The upper limb is specialized for mobility, manual dexterity, and environmental interaction, anchored by the shoulder girdle and distal hand.",
+    "parts": 24,
+    "model": "gemini-3.8-flash",
+    "createdAt": 1797879798158
+  },
+  {
+    "id": "c963de66d544b374",
+    "query": "right humerus in detail",
+    "title": "Right Humerus",
+    "summary": "The right humerus is the long bone of the arm, articulating proximally with the scapula at the glenohumeral joint and distally with the radius and ulna at the elbow joint.",
+    "parts": 1,
+    "model": "gemini-3.1-flash-lite",
+    "createdAt": 1797879456458
   }
 ]

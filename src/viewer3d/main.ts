@@ -8,7 +8,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import type { Condition, Effect, Scene, Vec3 } from "../lib/anatomy/scene";
+import type { Condition, Effect, Facts, Scene, Vec3 } from "../lib/anatomy/scene";
 import { buildShape, mergeAll } from "./geometry";
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from "three-mesh-bvh";
 
@@ -88,11 +88,36 @@ type PartRT = {
   sick?: Effect; tearPlanes?: THREE.Plane[]; spots?: THREE.Object3D; gone?: boolean;
   label?: HTMLButtonElement; pin?: HTMLButtonElement;
   leader?: SVGPathElement; tip?: SVGCircleElement;
+  /** study tags: label colour, outside/inside, basic/detailed */
+  cat: Category; depth: "surface" | "internal" | "both"; level: "basic" | "advanced";
+  /** outward direction at the label point (model space), and the label's fade 0-1 */
+  normal: THREE.Vector3; fade: number; facing: number; unseen?: boolean;
+  /** a textbook landmark: a named point on this part (medial epicondyle on the femur) */
+  of?: PartRT; letter?: string;
+  facts?: Facts;
+  /** region or functional group for the filter pills; kids: this part's landmarks; badge: its "+3" */
+  region?: string; kids?: PartRT[]; badge?: HTMLSpanElement;
 };
+type Category = "artery" | "vein" | "valve_muscle" | "chamber";
+function categoryOf(p: Scene["parts"][number]): Category {
+  if (p.category) return p.category;
+  const n = p.name.toLowerCase();
+  if (/\bsinus\b|\bvein|venous|vena/.test(n)) return "vein";
+  if (p.material === "vein") return "vein";
+  if (p.material === "artery" || /arter|aorta/.test(n)) return "artery";
+  if (/valve|leaflet|cusp|papillary|chordae|muscle|tendon|ligament|menisc|cartilage/.test(n)) return "valve_muscle";
+  if (["muscle", "tendon", "ligament", "cartilage", "membrane"].includes(p.material)) return "valve_muscle";
+  return "chamber";
+}
+function depthOf(p: Scene["parts"][number]): PartRT["depth"] {
+  if (p.depth) return p.depth;
+  if (!p.shell && /valve|leaflet|cusp|papillary|chordae|cavity|septum|trabecul/i.test(p.name)) return "internal";
+  return "both";
+}
 // Tissue layers a student can peel away or bring back.
 const LAYERS: [string, string][] = [
-  ["skin", "Skin & fat"], ["muscle", "Muscles & tendons"], ["ligament", "Ligaments & cartilage"], ["artery", "Arteries"],
-  ["vein", "Veins"], ["nerve", "Nerves"], ["organ", "Organs"], ["bone", "Bones"],
+  ["skin", "Skin & fat"], ["muscle", "Muscular"], ["ligament", "Ligaments & cartilage"], ["artery", "Arterial"],
+  ["vein", "Venous"], ["nerve", "Nervous"], ["organ", "Organs"], ["bone", "Skeletal / Bones"],
 ];
 function layerOf(material: string): string {
   if (/muscle|tendon/.test(material)) return "muscle";
@@ -105,7 +130,10 @@ function layerOf(material: string): string {
   return "organ";
 }
 /** solid enough to hide what is behind it */
-const solid = (o: { hidden: boolean; xray: boolean; mats: PartMaterials }) => !o.hidden && !o.xray && o.mats.base.opacity >= 0.6;
+/** per-system opacity from the Layers panel (1 = as drawn) */
+const layerAlpha = new Map<string, number>();
+const alphaOf = (o: { layer: string }) => layerAlpha.get(o.layer) ?? 1;
+const solid = (o: { hidden: boolean; xray: boolean; mats: PartMaterials; layer: string }) => !o.hidden && !o.xray && o.mats.base.opacity * alphaOf(o) >= 0.6;
 /**
  * Real muscles end in tendons: blend the last stretch of each end from red
  * muscle into glistening white tendon, as in an atlas plate.
@@ -213,12 +241,19 @@ data.parts.forEach((p, i) => {
     id: p.id, n: i + 1, name: p.name, desc: p.desc, shell: !!p.shell, group, meshes, inners, mats, sets,
     anchor: new THREE.Vector3(), center: box.getCenter(new THREE.Vector3()), radius: size / 2,
     screen: { x: 0, y: 0, z: 0, behind: false }, occluded: false, side: "right",
-    hidden: false, xray: false, layer: layerOf(p.material),
+    hidden: false, xray: false, layer: layerOf(p.material), facts: p.facts, region: p.region,
+    cat: categoryOf(p), depth: depthOf(p), level: p.level ?? "basic",
+    normal: new THREE.Vector3(0, 0, 1), fade: 1, facing: 1,
   };
   rt.anchor.copy(findAnchor(rt, p.anchor));
   parts.push(rt);
   meshes.forEach((m) => byMesh.set(m, rt));
 });
+// no basic/detailed tags from the model: the outer layers and the larger half are "basic"
+if (!data.parts.some((p) => p.level)) {
+  const big = [...parts].sort((a, b) => b.radius - a.radius).slice(0, Math.ceil(parts.length * 0.55));
+  for (const p of parts) p.level = p.shell || big.includes(p) ? "basic" : "advanced";
+}
 applyCut();
 
 function kept(pt: THREE.Vector3, rt?: PartRT) {
@@ -228,7 +263,7 @@ function kept(pt: THREE.Vector3, rt?: PartRT) {
 
 // The label point: the model's anchor snapped to the surface, or the surface
 // point nearest the part's centre (on the side the cutaway keeps).
-function findAnchor(rt: PartRT, hint?: Vec3, eye?: THREE.Vector3) {
+function findAnchor(rt: PartRT, hint?: Vec3, eye?: THREE.Vector3, inView = true) {
   const target = hint ? turnVec(hint) : rt.center.clone();
   // with a framed subject, aim labels at the part of each structure that is in view
   if (!hint && data.focus) {
@@ -249,7 +284,7 @@ function findAnchor(rt: PartRT, hint?: Vec3, eye?: THREE.Vector3) {
   }
   if (!cands.length) return rt.center.clone();
   // only points the opening view actually shows (a long muscle reaches off screen)
-  if (eye && homeCam) {
+  if (eye && homeCam && inView) {
     const ndc = new THREE.Vector3();
     const inView = cands.filter((c) => {
       ndc.copy(c.v).project(homeCam!);
@@ -274,17 +309,72 @@ function findAnchor(rt: PartRT, hint?: Vec3, eye?: THREE.Vector3) {
     });
     if (!blocked) return c.v;
   }
+  anchorHidden = true;
   return cands[0].v;
 }
+/** the last findAnchor found no point of the part that the eye can see */
+let anchorHidden = false;
 let homeCam: THREE.PerspectiveCamera | null = null;
+/** the view direction the label points were last chosen for */
+const anchorDir = new THREE.Vector3();
+/** Label points: chosen for what the camera sees now (the opening view at first). */
 function placeAnchors() {
+  const eyePos = camera.position.clone(), look = controls.target.clone();
   homeCam = camera.clone();
-  homeCam.position.copy(home.pos);
-  homeCam.up.set(0, 1, 0);
-  homeCam.lookAt(home.target);
+  homeCam.position.copy(eyePos);
+  homeCam.up.copy(camera.up);
+  homeCam.lookAt(look);
   homeCam.updateMatrixWorld();
   homeCam.updateProjectionMatrix();
-  parts.forEach((p) => p.anchor.copy(findAnchor(p, data.parts[p.n - 1].anchor, home.pos)));
+  anchorDir.copy(eyePos).sub(look).normalize();
+  parts.forEach((p) => {
+    // a surface vessel is labelled where it really runs (the back of the heart for the PDA),
+    // not at the bit of it that peeks round into the view: turning the model shows it
+    const own = p.depth === "surface" && !data.parts[p.n - 1].anchor;
+    const eye = own ? view.center.clone().add(p.center.clone().sub(view.center).setLength(home.pos.distanceTo(home.target))) : eyePos;
+    anchorHidden = false;
+    p.anchor.copy(findAnchor(p, data.parts[p.n - 1].anchor, eye, !own));
+    // nothing of it shows from here (the patella seen from behind): its label waits
+    p.unseen = anchorHidden && !own;
+    p.normal.copy(anchorNormal(p, eye));
+  });
+}
+/**
+ * Which way the label point faces: the surface normal there, blended with the
+ * direction out from the middle of the subject (a thin vessel's own normal
+ * points sideways). Inside parts face out through the cutaway opening.
+ */
+function anchorNormal(p: PartRT, eye: THREE.Vector3) {
+  if (p.depth === "internal" && cutPlane) return cutPlane.normal.clone().negate();
+  let best = Infinity;
+  const vn = new THREE.Vector3(), v = new THREE.Vector3();
+  for (const m of p.meshes) {
+    const pos = m.geometry.attributes.position as THREE.BufferAttribute, nor = m.geometry.attributes.normal as THREE.BufferAttribute | undefined;
+    if (!nor) continue;
+    const step = Math.max(1, Math.floor(pos.count / 4000));
+    for (let i = 0; i < pos.count; i += step) {
+      v.fromBufferAttribute(pos, i);
+      const d = v.distanceToSquared(p.anchor);
+      if (d < best) { best = d; vn.fromBufferAttribute(nor, i); }
+    }
+  }
+  const radial = p.anchor.clone().sub(view.center);
+  if (radial.lengthSq() < 1e-6) radial.copy(p.anchor).sub(p.center);
+  radial.normalize();
+  if (best === Infinity || vn.lengthSq() < 1e-6) return radial;
+  // a shell's inner face (seen through the cut) points inward: use the side that faces out
+  // the side of the surface the label point was chosen to be seen from (the inside
+  // of a casing seen through its intake faces inward)
+  if (vn.dot(eye.clone().sub(p.anchor)) < 0) vn.negate();
+  vn.normalize();
+  // where the surface and "outward" disagree (a tube's top, a casing's inner face), lean
+  // on the direction the point was chosen to be seen from
+  const n = vn.dot(radial) > 0
+    ? vn.multiplyScalar(0.3).add(radial.multiplyScalar(0.7)).normalize()
+    : vn.add(eye.clone().sub(p.anchor).normalize()).normalize();
+  // an opened wall is read through the cut, from the open side
+  if (p.shell && cutOn && cutPlane) n.addScaledVector(cutPlane.normal, -0.8).normalize();
+  return n;
 }
 
 /* ---------------- flows: glowing particles moving along paths */
@@ -391,9 +481,116 @@ if (aoOn) {
 
 // the opening view frames the subject (scene.focus) when the model reaches further
 const view = data.focus ? new THREE.Sphere(new THREE.Vector3(...data.focus.center), data.focus.radius) : sphere;
+/* ---------------- textbook landmarks: named points on the parts */
+const marks: PartRT[] = [];
+{
+  const count = new Map<PartRT, number>();
+  for (const lm of data.landmarks ?? []) {
+    const of = parts.find((p) => p.id === lm.part);
+    if (!of) continue;
+    const k = count.get(of) ?? 0;
+    if (k >= 26) continue;
+    count.set(of, k + 1);
+    const placed = placeMark(of, lm.at + (/fossa|groove|notch|sulcus|fovea|pit\b/i.test(lm.name) ? " hollow" : ""));
+    if (!placed) continue;
+    const at = placed.at;
+    marks.push({
+      ...of, id: `${of.id}#${k}`, name: lm.name, desc: lm.desc || of.desc, of, letter: "abcdefghijklmnopqrstuvwxyz"[k],
+      level: lm.level ?? "advanced", facts: lm.facts, anchor: at, center: at.clone(), radius: of.radius * 0.1,
+      screen: { x: 0, y: 0, z: 0, behind: false }, occluded: false, side: "right",
+      normal: placed.dir, fade: 1, facing: 1,
+      label: undefined, pin: undefined, leader: undefined, tip: undefined,
+    });
+  }
+}
+/**
+ * Where a landmark sits on its part, from words: a slab from top to bottom
+ * ("proximal", "upper", "middle", "lower", "distal"), the directions to go
+ * furthest in, and "center" to keep to the part's midline.
+ */
+function placeMark(p: PartRT, at: string): { at: THREE.Vector3; dir: THREE.Vector3 } | null {
+  const w = new Set(at.split(/[\s,-]+/));
+  type Pt = THREE.Vector3 & { n?: THREE.Vector3 };
+  const pts: Pt[] = [];
+  const v = new THREE.Vector3();
+  for (const m of p.meshes) {
+    const pos = m.geometry.attributes.position as THREE.BufferAttribute;
+    const nor = m.geometry.attributes.normal as THREE.BufferAttribute | undefined;
+    const step = Math.max(1, Math.floor(pos.count / 30000));
+    for (let i = 0; i < pos.count; i += step) {
+      const q: Pt = v.fromBufferAttribute(pos, i).clone();
+      if (nor) q.n = new THREE.Vector3().fromBufferAttribute(nor, i);
+      pts.push(q);
+    }
+  }
+  if (!pts.length) return null;
+  const box = new THREE.Box3().setFromPoints(pts);
+  const h = box.max.y - box.min.y || 1;
+  // an exact level: "92%" of the way up the part
+  const pct = at.match(/(\d{1,3})\s*%/);
+  const slab = pct ? [Math.min(1, +pct[1] / 100) - 0.035, Math.min(1, +pct[1] / 100) + 0.035] : w.has("proximal") || w.has("top") ? [0.85, 1] : w.has("upper") ? [0.6, 0.85] : w.has("middle") ? [0.4, 0.6]
+    : w.has("lower") ? [0.15, 0.4] : w.has("distal") || w.has("bottom") ? [0, 0.15] : [0, 1];
+  let sel = pts.filter((q) => { const t = (q.y - box.min.y) / h; return t >= slab[0] - 1e-6 && t <= slab[1] + 1e-6; });
+  if (!sel.length) sel = pts;
+  if (w.has("center") || w.has("centre")) {
+    const sb = new THREE.Box3().setFromPoints(sel);
+    const cx = (sb.min.x + sb.max.x) / 2, half = (sb.max.x - sb.min.x) * 0.15;
+    const mid = sel.filter((q) => Math.abs(q.x - cx) <= half);
+    if (mid.length) sel = mid;
+  }
+  // medial is toward the body's midline: +x on a right limb, -x on a left one
+  const medialX = data.side === "right" ? 1 : data.side === "left" ? -1 : -Math.sign(p.center.x - view.center.x) || 1;
+  // "<side> half" keeps to that half of the part first (the right dome of the diaphragm)
+  const half = (word: string, axis: "x" | "z", sign: number) => {
+    if (!new RegExp(`\\b${word} half\\b`).test(at)) return;
+    const sb = new THREE.Box3().setFromPoints(sel);
+    const mid = (sb.min[axis] + sb.max[axis]) / 2;
+    const keep = sel.filter((q) => (q[axis] - mid) * sign > 0);
+    if (keep.length) sel = keep;
+    w.delete(word);
+  };
+  half("left", "x", 1); half("right", "x", -1); half("medial", "x", medialX); half("lateral", "x", -medialX);
+  half("anterior", "z", 1); half("posterior", "z", -1);
+  const dir = new THREE.Vector3();
+  if (w.has("medial")) dir.x += medialX;
+  if (w.has("lateral")) dir.x -= medialX;
+  if (w.has("left")) dir.x += 1;
+  if (w.has("right")) dir.x -= 1;
+  if (w.has("anterior") || w.has("front")) dir.z += 1;
+  if (w.has("posterior") || w.has("back")) dir.z -= 1;
+  if (w.has("superior")) dir.y += 1;
+  if (w.has("inferior")) dir.y -= 1;
+  if (dir.lengthSq() > 0) {
+    let best = sel[0], bd = -Infinity;
+    // a hollow (fossa, groove): the deepest of the points that face that way, not the rim
+    const dn = dir.clone().normalize();
+    const facing = w.has("hollow") ? sel.filter((q) => q.n && q.n.dot(dn) > 0.55) : [];
+    if (facing.length > 20) {
+      const proj = facing.map((q) => q.dot(dn)).sort((a, b) => a - b);
+      const lo = proj[Math.floor(proj.length * 0.05)];
+      // the deepest facing point, nearest the middle of that hollow region
+      const deep = facing.filter((q) => q.dot(dn) <= lo + 1e-6);
+      const c = new THREE.Vector3(); deep.forEach((q) => c.add(q)); c.divideScalar(deep.length);
+      for (const q of deep) { const d = -q.distanceToSquared(c); if (d > bd) { bd = d; best = q; } }
+    } else for (const q of sel) { const d = q.dot(dir); if (d > bd) { bd = d; best = q; } }
+    // look at it from its own side, never straight down the bone
+    const face = dir.clone(); if (Math.abs(face.y) > 0.7 * face.length()) face.add(best.clone().sub(p.center).setY(0).normalize());
+    face.y *= 0.5;
+    return { at: best.clone(), dir: face.normalize() };
+  }
+  const c = new THREE.Vector3();
+  sel.forEach((q) => c.add(q));
+  c.divideScalar(sel.length);
+  let best = sel[0], bd = Infinity;
+  for (const q of sel) { const d = q.distanceToSquared(c); if (d < bd) { bd = d; best = q; } }
+  const side = best.clone().sub(p.center).setY(0);
+  return { at: best.clone(), dir: side.lengthSq() > 1e-6 ? side.normalize() : new THREE.Vector3(0, 0, 1) };
+}
+const labeled = [...parts, ...marks];
+const hasLevels = labeled.some((p) => p.level === "basic") && labeled.some((p) => p.level === "advanced");
 const home = { target: view.center.clone(), pos: new THREE.Vector3() };
 let wide = false;
-const labelW = () => clamp(stage.clientWidth * 0.15, 118, 190);
+const labelW = () => clamp(stage.clientWidth * 0.185, 130, 240);
 function homeDistance(radius = view.radius) {
   const W = stage.clientWidth, H = stage.clientHeight;
   const usableW = wide ? W - 2 * (labelW() + 40) : W - 24;
@@ -415,7 +612,7 @@ function buildChrome() {
   overlay.textContent = "";
   legend.textContent = "";
   const ol = document.createElement("ol");
-  for (const p of parts) {
+  for (const p of labeled) {
     const leader = document.createElementNS(NS, "path");
     leader.setAttribute("class", "leader");
     const tip = document.createElementNS(NS, "circle");
@@ -426,23 +623,53 @@ function buildChrome() {
     label.type = "button";
     label.className = "label";
     label.innerHTML = '<span class="n"></span><span class="t"></span>';
-    label.firstElementChild!.textContent = pad2(p.n);
+    const num = p.of ? `${p.n}${p.letter}` : pad2(p.n);
+    label.firstElementChild!.textContent = num;
     label.lastElementChild!.textContent = p.name;
-    label.setAttribute("aria-label", `${p.n}. ${p.name}`);
+    if (grouped(p)) {
+      // "+3": this part has sub-labels folded under it; tap to open or close them
+      const badge = document.createElement("span");
+      badge.className = "kids";
+      badge.setAttribute("role", "button");
+      badge.tabIndex = 0;
+      const flip = (e: Event) => {
+        e.stopPropagation();
+        if (isOpen(p)) { expanded.delete(p); if (autoOpen === p) autoOpen = null; } else expanded.add(p);
+        syncBadges();
+      };
+      badge.addEventListener("click", (e) => { if (!handedOff) flip(e); });
+      badge.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(e); } });
+      label.append(badge);
+      p.badge = badge;
+    }
+    label.setAttribute("aria-label", p.of ? `${p.name}, on the ${p.of.name}` : `${p.n}. ${p.name}`);
     const pin = document.createElement("button");
     pin.type = "button";
     pin.className = "pin";
-    pin.textContent = String(p.n);
-    pin.setAttribute("aria-label", `${p.n}. ${p.name}`);
+    pin.textContent = p.of ? `${p.n}${p.letter}` : String(p.n);
+    pin.setAttribute("aria-label", label.getAttribute("aria-label")!);
+    if (p.of) { label.classList.add("mark"); pin.classList.add("mark"); tip.classList.add("mark"); }
+    for (const el of [label, pin, tip]) el.dataset.cat = p.cat;
     for (const el of [label, pin]) {
-      el.addEventListener("click", (e) => { e.stopPropagation(); select(selected === p ? null : p, true); });
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (handedOff) return; // that press was a drag, not a tap
+        if (p.of) { if (selMark === p) select(null); else selectMark(p); }
+        else select(selected === p && !selMark ? null : p, true, true);
+      });
       // a moving label is hard to hit: stop the spin as soon as a finger or the mouse goes down on it
-      el.addEventListener("pointerdown", () => { if (controls.autoRotate) { controls.autoRotate = false; syncSpin(); } });
-      el.addEventListener("pointerenter", () => setHover(p));
-      el.addEventListener("pointerleave", () => setHover(null));
+      el.addEventListener("pointerdown", (e) => { if (controls.autoRotate) { controls.autoRotate = false; syncSpin(); } dragThrough(e); });
+      // hovering a label: light its line, dot and part, dim the other labels
+      el.addEventListener("pointerenter", (e) => {
+        if ((e as PointerEvent).pointerType === "touch") return;
+        hoverMark = p.of ? p : null;
+        setHover(p.of ?? p, true, true);
+      });
+      el.addEventListener("pointerleave", () => { hoverMark = null; setHover(null, false, true); });
     }
     labelsEl.append(label, pin);
     Object.assign(p, { label, pin, leader, tip });
+    if (p.of) continue; // the parts list keeps to the parts
     const li = document.createElement("li");
     const b = document.createElement("button");
     b.type = "button";
@@ -450,7 +677,7 @@ function buildChrome() {
     b.innerHTML = '<span class="n"></span><span></span>';
     b.firstElementChild!.textContent = pad2(p.n);
     b.lastElementChild!.textContent = p.name;
-    b.addEventListener("click", () => { select(p, true); legend.classList.remove("show"); });
+    b.addEventListener("click", () => { select(p, true, true); legend.classList.remove("show"); });
     li.append(b);
     ol.append(li);
   }
@@ -476,7 +703,7 @@ function project(p: PartRT) {
 const ray = new THREE.Raycaster();
 function occlusion() {
   const camPos = camera.position;
-  for (const p of parts) {
+  for (const p of labeled) {
     const world = p.anchor.clone();
     model.localToWorld(world);
     const dir = world.clone().sub(camPos);
@@ -486,7 +713,7 @@ function occlusion() {
     const hits = ray.intersectObjects(pickables, false);
     p.occluded = hits.some((h) => {
       const o = byMesh.get(h.object);
-      if (!o || o === p) return false;
+      if (!o || o === p) return false; // a landmark's own part does hide it (a point on the back of a bone)
       if (selected && o !== selected) return false; // ghosted parts do not hide labels
       if (!solid(o)) return false;
       return kept(h.point, o);
@@ -495,15 +722,86 @@ function occlusion() {
 }
 
 let labelsOn = true;
+/** Basic: core landmarks only; Detailed: every part */
+// every model opens on Basic (the core labels); Detailed shows every part and landmark
+let detail: "basic" | "advanced" = "basic";
+/** a model that is itself one structure in detail (the humerus): its landmarks are the labels, not sub-labels */
+const detailModel = /\bin detail\b/i.test(data.title ?? "") || parts.length <= 3;
+for (const m of marks) (m.of!.kids ??= []).push(m);
+/** parents whose sub-labels (7a, 7b, 7c) are open while on Basic */
+const expanded = new Set<PartRT>();
+const grouped = (p: PartRT) => !detailModel && !!p.kids?.length;
+/** the selected part's group opens by itself, and closes again when another part is picked */
+let autoOpen: PartRT | null = null;
+const isOpen = (p: PartRT) => expanded.has(p) || autoOpen === p;
+function syncBadges() {
+  for (const p of parts) {
+    if (!p.badge) continue;
+    const open = isOpen(p);
+    p.badge.hidden = detail === "advanced";
+    p.badge.textContent = `${open ? "\u2212" : "+"}${p.kids!.length}`;
+    p.badge.setAttribute("aria-expanded", String(open));
+    p.badge.setAttribute("aria-label", `${open ? "Hide" : "Show"} the ${p.kids!.length} landmarks on the ${p.name}`);
+  }
+}
+/** Should this part have a label now (before turning away fades it)? */
+function labelWanted(p: PartRT): boolean {
+  if (p.of) {
+    const o = p.of;
+    if (o.hidden || o.gone || p === selMark) return p === selMark;
+    if (o.shell && !kept(p.anchor, o)) return false; // cut away with its wall
+    if (detail === "advanced") return true;
+    // Basic: a part's sub-labels stay folded under it until it is opened
+    if (grouped(o)) return isOpen(o) && labelWanted(o);
+    return !(hasLevels && p.level === "advanced");
+  }
+  if (p.hidden || p.gone) return false;
+  if (p === selected) return true;
+  // a diseased part keeps its label while its condition shows
+  if (condition && p.sick) return true;
+  // Basic hides the small parts, except while one region is picked out on its own
+  if (hasLevels && detail === "basic" && p.level === "advanced" && !activeRegion) return false;
+  // every other label stays on, whichever way the model faces and with the cutaway open or closed
+  return true;
+}
+const nW = new THREE.Vector3(), aW = new THREE.Vector3(), toCam = new THREE.Vector3();
+let frameDt = 1 / 60;
+/** Fade labels whose point faces away from the camera; bring them back as the model turns. */
+function updateFades() {
+  const k = reduce ? 1 : 1 - Math.exp(-frameDt * 9);
+  for (const p of labeled) {
+    aW.copy(p.anchor);
+    model.localToWorld(aW);
+    nW.copy(p.normal).transformDirection(model.matrixWorld);
+    toCam.copy(camera.position).sub(aW).normalize();
+    const dot = nW.dot(toCam);
+    // walls and great vessels stay labelled until well round the back; a surface
+    // vessel (the PDA on the back of the heart) only while its side faces you
+    const [lo, hi] = p.depth === "surface" ? [0.08, 0.28] : p.depth === "internal" ? [-0.1, 0.2] : [-0.3, 0];
+    p.facing = p.unseen ? 0 : THREE.MathUtils.smoothstep(dot, lo, hi);
+    // parts on the far side keep their label (its line turns dashed, as for anything hidden)
+    const target = labelWanted(p) ? 1 : 0;
+    p.fade += (target - p.fade) * k;
+    if (Math.abs(target - p.fade) < 0.005) p.fade = target;
+    const f = p.fade.toFixed(3);
+    for (const el of [p.label!, p.pin!, p.leader!, p.tip!]) el.style.setProperty("--fade", f);
+    const faint = p.fade < 0.35;
+    p.label!.classList.toggle("faint", faint);
+    p.pin!.classList.toggle("faint", faint);
+  }
+}
+/** on screen at all (labels that faded right out give their room to the others) */
+const present = (p: PartRT) => p.fade > 0.02;
 function layoutLabels() {
   const W = stage.clientWidth, H = stage.clientHeight;
   overlay.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  parts.forEach(project);
+  labeled.forEach(project);
+  updateFades();
   const showLabels = wide && labelsOn;
   const lw = labelW();
   if (showLabels) {
     // left/right by where the point is on screen, so lines never cross the model
-    const sorted = [...parts].sort((a, b) => a.screen.x - b.screen.x);
+    const sorted = [...labeled].sort((a, b) => a.screen.x - b.screen.x);
     const half = Math.ceil(sorted.length / 2);
     sorted.forEach((p, i) => {
       const want = i < half ? "left" : "right";
@@ -512,14 +810,18 @@ function layoutLabels() {
       else if (p.side !== want && !p.label!.dataset.side) p.side = want;
     });
     const top = 54, bottom = H - 136;
-    for (const p of parts) if (p.hidden) {
+    // many labels (textbook landmarks): switch to compact one-line labels when a column would overflow
+    const per = labeled.filter(present).length / 2;
+    stage.classList.toggle("dense", per * 30 > bottom - top);
+    for (const p of labeled) if (!present(p)) {
       p.label!.classList.add("off"); p.pin!.classList.add("off");
       p.leader!.setAttribute("d", ""); p.tip!.setAttribute("r", "0");
     }
     for (const side of ["left", "right"] as const) {
-      const col = parts.filter((p) => p.side === side && !p.hidden).sort((a, b) => a.screen.y - b.screen.y);
+      const col = labeled.filter((p) => p.side === side && present(p)).sort((a, b) => a.screen.y - b.screen.y);
       // spacing from each label's real height (long names wrap to two lines)
-      const hs = col.map((p) => Math.max(30, p.label!.offsetHeight || 30));
+      const dense = stage.classList.contains("dense");
+      const hs = col.map((p) => Math.max(dense ? 16 : 30, p.label!.offsetHeight || 30));
       const total = hs.reduce((x, y) => x + y + 2, 0);
       const squeeze = Math.min(1, (bottom - top) / Math.max(1, total));
       const gapAt = (i: number) => ((hs[i - 1] + hs[i]) / 2 + 2) * squeeze;
@@ -554,7 +856,7 @@ function layoutLabels() {
     // Numbered pins: start at each part's point, then push overlapping pins
     // apart so every number stays readable and tappable; a short line ties a
     // moved pin back to its point.
-    const shown = parts.filter((p) => labelsOn && !p.screen.behind && !p.hidden);
+    const shown = labeled.filter((p) => labelsOn && !p.screen.behind && present(p));
     const pos = new Map(shown.map((p) => [p, { x: p.screen.x, y: p.screen.y }]));
     const MIN = 31; // pin 24px + its 3px tap margin on each side
     for (let it = 0; it < 24; it++) {
@@ -573,7 +875,7 @@ function layoutLabels() {
         }
       if (!moved) break;
     }
-    for (const p of parts) {
+    for (const p of labeled) {
       p.label!.classList.add("off");
       const P = p.pin!;
       const at = pos.get(p);
@@ -604,6 +906,8 @@ function layoutLabels() {
 /* ---------------- hover and selection */
 let hover: PartRT | null = null;
 let selected: PartRT | null = null;
+/** the landmark picked or hovered (its part is selected / hovered with it) */
+let selMark: PartRT | null = null, hoverMark: PartRT | null = null;
 const lit = new THREE.Color("#3b82f6");
 function paint() {
   for (const p of parts) {
@@ -618,7 +922,8 @@ function paint() {
     for (const set of p.sets) {
       const m = set.front;
       const sickGhostOp = p.layer === "bone" ? 0.22 : p.layer === "muscle" || p.layer === "skin" ? 0.05 : 0.12;
-      const op = ghost ? Math.min(!selected && sickFocus() && !p.sick ? sickGhostOp : p.xray ? 0.13 : 0.16, set.base.opacity) : set.base.opacity;
+      const own = set.base.opacity * (p === selected ? Math.max(alphaOf(p), 0.35) : alphaOf(p));
+      const op = ghost ? Math.min(!selected && sickFocus() && !p.sick ? sickGhostOp : p.xray ? 0.13 : 0.16, own) : own;
       m.transparent = op < 1;
       m.opacity = op;
       m.depthWrite = op >= 0.6;
@@ -629,10 +934,19 @@ function paint() {
       else { m.emissive.copy(set.base.emissive); m.emissiveIntensity = set.base.emissiveIntensity; }
     }
     p.meshes.forEach((mesh) => { mesh.castShadow = !ghost && (mesh.userData.set as PartMaterials).base.opacity > 0.6; mesh.renderOrder = ghost ? 1 : 0; });
-    p.label?.classList.toggle("on", p === selected || p === hover);
-    p.pin?.classList.toggle("on", p === selected);
-    p.leader?.classList.toggle("on", p === selected || p === hover);
-    p.tip?.classList.toggle("on", p === selected || p === hover);
+    p.label?.classList.toggle("on", (p === selected && !selMark) || (p === hover && !hoverMark));
+    p.pin?.classList.toggle("on", p === selected && !selMark);
+    p.pin?.classList.toggle("hov", p === hover && !hoverMark);
+    p.leader?.classList.toggle("on", (p === selected && !selMark) || (p === hover && !hoverMark));
+    p.tip?.classList.toggle("on", (p === selected && !selMark) || (p === hover && !hoverMark));
+  }
+  for (const m of marks) {
+    const on = m === selMark || m === hoverMark;
+    m.label?.classList.toggle("on", on);
+    m.pin?.classList.toggle("on", m === selMark);
+    m.pin?.classList.toggle("hov", m === hoverMark);
+    m.leader?.classList.toggle("on", on);
+    m.tip?.classList.toggle("on", on);
   }
   legend.querySelectorAll("button").forEach((b) => {
     b.classList.toggle("on", !!selected && b.dataset.id === selected.id);
@@ -641,20 +955,66 @@ function paint() {
   });
   syncDissect();
 }
-function setHover(p: PartRT | null) {
-  if (hover === p) return;
+function setHover(p: PartRT | null, fromLabel = false, force = false) {
+  stage.classList.toggle("hovering", !!p && fromLabel);
+  if (hover === p && !force) return;
   hover = p;
   renderer.domElement.style.cursor = p ? "pointer" : "";
   paint();
 }
-function select(p: PartRT | null, fromUi = false) {
+/** High-yield exam facts on the card: the rows that fit this kind of structure, then a clinical pearl. */
+const FACT_ROWS: [keyof Facts, string][] = [
+  ["origin", "Origin"], ["insertion", "Insertion"], ["nerve", "Nerve supply"], ["action", "Action"],
+  ["course", "Course"], ["branches", "Branches"], ["supplies", "Supplies"],
+  ["articulations", "Articulates with"], ["attachments", "Attachments"], ["passes", "Passes here"],
+];
+function showFacts(p: PartRT) {
+  const dl = document.getElementById("info-facts");
+  const pearl = document.getElementById("info-pearl");
+  if (!dl || !pearl) return;
+  dl.textContent = "";
+  const f = p.facts ?? {};
+  for (const [k, label] of FACT_ROWS) {
+    if (!f[k]) continue;
+    const dt = document.createElement("dt"); dt.textContent = label;
+    const dd = document.createElement("dd"); dd.textContent = f[k]!;
+    dl.append(dt, dd);
+  }
+  dl.hidden = !dl.childElementCount;
+  // in the Diseased view, the condition's own note on this part comes first
+  pearl.textContent = f.clinical ?? "";
+  pearl.hidden = !f.clinical;
+}
+/** Pick a landmark: its part is selected and the card tells about the landmark. */
+function selectMark(m: PartRT) {
+  select(m.of!, true, false);
+  selMark = m;
+  $("#info-k").textContent = `Landmark on the ${m.of!.name}`;
+  $("#info-name").textContent = m.name;
+  $("#info-desc").textContent = m.desc;
+  showFacts(m);
+  // turn to face the landmark, centred on it
+  const world = m.anchor.clone();
+  model.localToWorld(world);
+  const n = m.normal.clone().transformDirection(model.matrixWorld);
+  flyTo(world, world.clone().addScaledVector(n, camera.position.distanceTo(controls.target)), 900);
+  paint();
+  updateReadout();
+}
+function select(p: PartRT | null, fromUi = false, face = false) {
+  selMark = null;
   selected = p;
+  autoOpen = p && grouped(p) ? p : null;
+  syncBadges();
   stage.classList.toggle("has-sel", !!p);
   stage.classList.toggle("has-sel-ui", !!p);
   if (p) {
     $("#info-k").textContent = `Part ${pad2(p.n)} of ${pad2(parts.length)}`;
+    const det = document.getElementById("act-detail");
+    if (det) det.hidden = !detailable(p);
     $("#info-name").textContent = p.name;
     $("#info-desc").textContent = p.desc;
+    showFacts(p);
     const sickNote = document.getElementById("info-sick");
     if (sickNote) {
       sickNote.hidden = !(condition && p.sick);
@@ -662,10 +1022,17 @@ function select(p: PartRT | null, fromUi = false) {
     }
     info.classList.add("show");
     document.getElementById("cond")?.classList.remove("show");
-    // swing the orbit centre to the part, keep the distance
     const world = p.center.clone();
     model.localToWorld(world);
-    flyTo(world, camera.position.clone().add(world.clone().sub(controls.target)), 650);
+    if (face) {
+      // turn the model so the landmark faces the student, at the current distance
+      const n = p.normal.clone().transformDirection(model.matrixWorld);
+      const dist = camera.position.distanceTo(controls.target);
+      flyTo(world, world.clone().addScaledVector(n, dist), 900);
+    } else {
+      // swing the orbit centre to the part, keep the distance
+      flyTo(world, camera.position.clone().add(world.clone().sub(controls.target)), 650);
+    }
     controls.autoRotate = false;
     syncSpin();
   } else {
@@ -678,7 +1045,7 @@ function select(p: PartRT | null, fromUi = false) {
 }
 function step(d: number) {
   const i = selected ? parts.indexOf(selected) : d > 0 ? -1 : 0;
-  select(parts[(i + d + parts.length) % parts.length], true);
+  select(parts[(i + d + parts.length) % parts.length], true, true);
 }
 
 /* ---------------- picking */
@@ -692,6 +1059,7 @@ function pick(cx: number, cy: number): PartRT | null {
     const p = byMesh.get(h.object);
     if (!p || p.hidden) continue; // peeled away
     if (p.xray && p !== selected) continue; // see-through: pick what is behind
+    if (alphaOf(p) < 0.35 && p !== selected) continue; // a faded system: pick what is behind
     if (!kept(h.point, p)) continue; // clipped away by the cutaway
     if (selected && p !== selected) continue; // ghosts are see-through
     return p;
@@ -716,10 +1084,12 @@ function syncDissect() {
     $("#act-xray").setAttribute("aria-pressed", String(selected.xray));
     $("#act-xray").querySelector("span")!.textContent = selected.xray ? "Solid" : "X-ray";
   }
-  layersEl?.querySelectorAll<HTMLInputElement>("input[data-layer]").forEach((cb) => {
-    const ps = parts.filter((p) => p.layer === cb.dataset.layer);
-    cb.checked = ps.some((p) => !p.hidden);
-    cb.indeterminate = cb.checked && ps.some((p) => p.hidden);
+  layersEl?.querySelectorAll<HTMLButtonElement>("button[data-layer]").forEach((b) => {
+    const ps = parts.filter((p) => p.layer === b.dataset.layer);
+    const on = ps.some((p) => !p.hidden);
+    b.setAttribute("aria-pressed", String(on));
+    b.classList.toggle("part", on && ps.some((p) => p.hidden));
+    b.closest(".lay")?.classList.toggle("off", !on);
   });
 }
 function afterDissect() {
@@ -741,6 +1111,10 @@ function isolate(p: PartRT) {
 }
 function showAll() {
   for (const q of parts) { q.hidden = false; q.xray = false; }
+  activeRegion = null;
+  pillsEl.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(!b.dataset.region)));
+  layerAlpha.clear();
+  layersEl?.querySelectorAll<HTMLInputElement>("input[data-alpha]").forEach((i) => { i.value = "100"; i.nextElementSibling!.textContent = "100%"; });
   afterDissect();
 }
 
@@ -957,18 +1331,35 @@ if (condEl && data.conditions?.length) {
 }
 if (layersEl) {
   const present = LAYERS.filter(([k]) => parts.some((p) => p.layer === k));
-  layersEl.innerHTML = '<div class="k">Layers</div>';
+  layersEl.innerHTML = '<div class="k">Systems · show and fade</div>';
+  const eye = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg>';
   for (const [k, name] of present) {
     const n = parts.filter((p) => p.layer === k).length;
-    const row = document.createElement("label");
+    const row = document.createElement("div");
     row.className = "lay";
-    row.innerHTML = `<input type="checkbox" data-layer="${k}" checked><span class="sw sw-${k}"></span><span class="t"></span><span class="c">${n}</span>`;
+    row.innerHTML = `<button type="button" class="eye" data-layer="${k}" aria-pressed="true">${eye}</button><span class="sw sw-${k}"></span><span class="t"></span><span class="c">${n}</span>`
+      + `<label class="op"><input type="range" min="0" max="100" step="5" value="100" data-alpha="${k}"><output>100%</output></label>`;
     row.querySelector(".t")!.textContent = name;
-    row.querySelector("input")!.addEventListener("change", (e) => {
-      const on = (e.target as HTMLInputElement).checked;
+    const eyeBtn = row.querySelector<HTMLButtonElement>(".eye")!;
+    eyeBtn.setAttribute("aria-label", `Show or hide ${name}`);
+    eyeBtn.addEventListener("click", () => {
+      const on = eyeBtn.getAttribute("aria-pressed") !== "true";
       for (const p of parts) if (p.layer === k) { p.hidden = !on; if (!on) p.xray = false; }
       if (selected?.hidden) select(null);
       afterDissect();
+    });
+    const slider = row.querySelector<HTMLInputElement>("input")!;
+    slider.setAttribute("aria-label", `${name} opacity`);
+    slider.addEventListener("input", () => {
+      const a = +slider.value / 100;
+      slider.nextElementSibling!.textContent = `${slider.value}%`;
+      if (a >= 0.999) layerAlpha.delete(k); else layerAlpha.set(k, a);
+      // 0% is the same as hidden; anything above shows the system again
+      for (const p of parts) if (p.layer === k) p.hidden = a === 0;
+      if (selected?.hidden) select(null);
+      occlusion();
+      paint();
+      syncDissect();
     });
     layersEl.append(row);
   }
@@ -989,6 +1380,23 @@ document.getElementById("act-xray")?.addEventListener("click", () => {
   if (!p.xray) select(p, true);
 });
 document.getElementById("act-only")?.addEventListener("click", () => { if (selected) isolate(selected); });
+/**
+ * "View in detail": the major parts of a real-anatomy model (bones, organs and
+ * other big structures) open as a model of their own, labelled like a
+ * textbook figure of that one structure.
+ */
+function detailable(p: PartRT) {
+  if (!data.credit || detailModel || p.of) return false;
+  const mat = data.parts[p.n - 1]?.material ?? "";
+  if (/bone|organ|cortex|lung|liver|kidney|heart/.test(mat) || /bone/.test(p.layer ?? "")) return true;
+  return p.cat === "chamber" && p.radius > R * 0.18;
+}
+document.getElementById("act-detail")?.addEventListener("click", () => {
+  if (!selected) return;
+  const side = data.side ?? (/\bleft\b/i.test(data.title) ? "left" : /\bright\b/i.test(data.title) ? "right" : "both");
+  const sideWord = /^(left|right)\b/i.test(selected.name) ? "" : side === "left" ? "Left " : side === "right" ? "Right " : "";
+  parent.postMessage({ type: "anatomy:detail", query: `${sideWord}${selected.name} in detail` }, "*");
+});
 // A tap on a label's dot picks that part; otherwise look a few pixels around
 // the tap too, so thin vessels, nerves and blades are easy to hit.
 function pickNear(cx: number, cy: number): PartRT | null {
@@ -1014,6 +1422,28 @@ function pickNear(cx: number, cy: number): PartRT | null {
 }
 let down: { x: number; y: number; t: number } | null = null;
 const canvas = renderer.domElement;
+/**
+ * A drag that starts on a label or pin still turns the model: once the pointer
+ * has moved a few pixels, the press is handed to the canvas (a tap stays a click).
+ */
+let handedOff = 0;
+function dragThrough(e: PointerEvent) {
+  handedOff = 0;
+  if (e.button !== 0) return;
+  const x0 = e.clientX, y0 = e.clientY, id = e.pointerId;
+  const init = { pointerId: id, pointerType: e.pointerType, isPrimary: e.isPrimary, button: 0, buttons: 1, bubbles: true, cancelable: true };
+  const move = (m: PointerEvent) => {
+    if (m.pointerId !== id || Math.hypot(m.clientX - x0, m.clientY - y0) < 7) return;
+    stop();
+    handedOff = performance.now();
+    canvas.dispatchEvent(new PointerEvent("pointerdown", { ...init, clientX: x0, clientY: y0 }));
+    document.dispatchEvent(new PointerEvent("pointermove", { ...init, clientX: m.clientX, clientY: m.clientY }));
+  };
+  const stop = () => { document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", stop); document.removeEventListener("pointercancel", stop); };
+  document.addEventListener("pointermove", move);
+  document.addEventListener("pointerup", stop);
+  document.addEventListener("pointercancel", stop);
+}
 canvas.addEventListener("pointerdown", (e) => {
   layersEl?.classList.remove("show");
   down = { x: e.clientX, y: e.clientY, t: performance.now() };
@@ -1039,12 +1469,65 @@ canvas.addEventListener("pointerleave", () => setHover(null));
 canvas.addEventListener("dblclick", () => resetView());
 
 /* ---------------- camera moves */
-let fly: { t0: number; dur: number; fromT: THREE.Vector3; toT: THREE.Vector3; fromP: THREE.Vector3; toP: THREE.Vector3 } | null = null;
+type Fly = { t0: number; dur: number; fromT: THREE.Vector3; toT: THREE.Vector3; fromP: THREE.Vector3; toP: THREE.Vector3; turn: THREE.Quaternion; fromLen: number; toLen: number; fromDir: THREE.Vector3; fromUp: THREE.Vector3 };
+let fly: Fly | null = null;
 function flyTo(target: THREE.Vector3, pos: THREE.Vector3, dur = 600) {
   if (reduce) dur = 1;
-  fly = { t0: performance.now(), dur, fromT: controls.target.clone(), toT: target.clone(), fromP: camera.position.clone(), toP: pos.clone() };
+  // the camera swings round the target on a sphere (a straight line would pass through the model)
+  const fromOff = camera.position.clone().sub(controls.target), toOff = pos.clone().sub(target);
+  const fromDir = fromOff.clone().normalize();
+  const turn = new THREE.Quaternion().setFromUnitVectors(fromDir, toOff.clone().normalize());
+  fly = { t0: performance.now(), dur, fromT: controls.target.clone(), toT: target.clone(), fromP: camera.position.clone(), toP: pos.clone(),
+    turn, fromLen: fromOff.length(), toLen: toOff.length(), fromDir, fromUp: camera.up.clone() };
 }
+const qI = new THREE.Quaternion(), qK = new THREE.Quaternion();
 function cancelFly() { fly = null; }
+/* ---------------- region filter pills: show one region or system at a time */
+const layerName = new Map(LAYERS);
+const regionOf = (p: PartRT) => p.region || layerName.get(p.layer) || "Other";
+const regionNames = [...new Set(parts.map(regionOf))];
+let activeRegion: string | null = null;
+const pillsEl = document.createElement("div");
+function syncPills() {
+  pillsEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.region || null) === activeRegion)));
+}
+function showRegion(r: string | null) {
+  activeRegion = r;
+  for (const q of parts) { q.hidden = r !== null && regionOf(q) !== r; q.xray = false; }
+  if (selected?.hidden) select(null);
+  afterDissect();
+  syncDissect();
+  syncPills();
+  if (r === null) { flyTo(home.target, home.pos, 700); return; }
+  // frame what is left
+  const box = new THREE.Box3();
+  for (const q of parts) if (!q.hidden) box.union(new THREE.Box3().setFromObject(q.group));
+  const sph = box.getBoundingSphere(new THREE.Sphere());
+  // the home view frames view.radius at home distance: scale that to the region's size
+  // compare like with like: the same loose box sphere around every part
+  const all = new THREE.Box3();
+  for (const q of parts) all.union(new THREE.Box3().setFromObject(q.group));
+  const k = clamp(1.15 * sph.radius / all.getBoundingSphere(new THREE.Sphere()).radius, 0.4, 1);
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  flyTo(sph.center, sph.center.clone().addScaledVector(dir, home.pos.distanceTo(home.target) * k), 800);
+}
+if (regionNames.length >= 2 && regionNames.length <= 8) {
+  pillsEl.className = "regions";
+  pillsEl.setAttribute("role", "toolbar");
+  pillsEl.setAttribute("aria-label", "Show one region");
+  for (const r of [null, ...regionNames]) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "rp";
+    b.textContent = r ?? "All";
+    if (r) b.dataset.region = r;
+    b.addEventListener("click", () => showRegion(r === activeRegion ? null : r));
+    pillsEl.append(b);
+  }
+  stage.append(pillsEl);
+  syncPills();
+}
+
 function resetView() { select(null); camera.up.set(0, 1, 0); flyTo(home.target, home.pos, 700); }
 function zoomBy(k: number) {
   const dir = camera.position.clone().sub(controls.target);
@@ -1165,8 +1648,22 @@ function updateReadout() {
 $("#btn-spin").addEventListener("click", () => { controls.autoRotate = !controls.autoRotate; syncSpin(); });
 $("#btn-flow").addEventListener("click", () => setFlow(!flowing));
 const cutBtn = $("#btn-cut");
-if (cutPlane) cutBtn.addEventListener("click", () => { cutOn = !cutOn; applyCut(); placeAnchors(); });
+if (cutPlane) cutBtn.addEventListener("click", () => { cutOn = !cutOn; applyCut(); placeAnchors(); occlusion(); });
 else cutBtn.hidden = true;
+const levelsEl = document.getElementById("levels");
+const levelBtns = [...document.querySelectorAll<HTMLButtonElement>("[data-level]")];
+function syncLevels() {
+  levelBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.level === detail)));
+}
+if (levelsEl) levelsEl.hidden = !hasLevels && !parts.some(grouped);
+levelBtns.forEach((b) => b.addEventListener("click", () => {
+  detail = b.dataset.level === "advanced" ? "advanced" : "basic";
+  // back to Basic folds every group again
+  if (detail === "basic") { expanded.clear(); autoOpen = null; }
+  syncLevels();
+  syncBadges();
+}));
+syncLevels();
 // nothing moves through this model: no Play/Pause
 if (!flows.length) $("#btn-flow").hidden = true;
 $("#btn-labels").addEventListener("click", (e) => {
@@ -1215,7 +1712,126 @@ function applyTheme(t: string) {
 }
 addEventListener("message", (e) => {
   if (e.data && e.data.type === "anatomy:theme") applyTheme(e.data.theme);
+  if (e.data && e.data.type === "anatomy:export") {
+    const blank = !!e.data.blank;
+    try {
+      const url = exportPng(blank);
+      const base = data.title.replace(/[^\w\s-]+/g, "").trim().replace(/\s+/g, "-") || "anatomy";
+      parent.postMessage({ type: "anatomy:exported", url, name: `${base}-${blank ? "worksheet" : "labeled"}.png` }, "*");
+    } catch (err) {
+      parent.postMessage({ type: "anatomy:exported", error: String((err as Error)?.message ?? err) }, "*");
+    }
+  }
 });
+
+/**
+ * A study sheet of the current view: the model at high resolution with its
+ * callout lines, numbered badges and titles. The blank worksheet keeps the
+ * lines and numbers but leaves a writing line where each name was.
+ */
+function exportPng(blank: boolean): string {
+  const W = stage.clientWidth, H = stage.clientHeight;
+  const k = Math.min(3, 4096 / Math.max(W, H));
+  const pr0 = renderer.getPixelRatio();
+  renderer.setPixelRatio(k); renderer.setSize(W, H, false);
+  composer?.setPixelRatio(k); composer?.setSize(W, H);
+  if (composer && aoOn) composer.render(0); else renderer.render(scene, camera);
+  const c = document.createElement("canvas");
+  c.width = Math.round(W * k); c.height = Math.round(H * k);
+  const g = c.getContext("2d")!;
+  const bg = g.createRadialGradient(c.width * 0.5, c.height * 0.42, 0, c.width * 0.5, c.height * 0.42, Math.max(c.width, c.height) * 0.72);
+  bg.addColorStop(0, "#2b2b30"); bg.addColorStop(0.52, "#17171a"); bg.addColorStop(1, "#060607");
+  g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(renderer.domElement, 0, 0, c.width, c.height);
+  renderer.setPixelRatio(pr0); renderer.setSize(W, H, false);
+  composer?.setPixelRatio(pr0); composer?.setSize(W, H);
+  g.scale(k, k);
+  const sr = stage.getBoundingClientRect();
+  const box = (el: Element) => { const r = el.getBoundingClientRect(); return { x: r.left - sr.left, y: r.top - sr.top, w: r.width, h: r.height }; };
+  // a sheet shows every callout at full strength (no hover or selection dimming); hidden ones stay dashed and a little softer
+  const seen = (el: Element) => {
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden" || el.classList.contains("off") || el.classList.contains("faint")) return 0;
+    return el.classList.contains("dim") ? 0.7 : 1;
+  };
+  // callout lines and their dots
+  for (const el of overlay.querySelectorAll<SVGPathElement>("path.leader")) {
+    const d = el.getAttribute("d"); const a = seen(el);
+    if (!d || a < 0.05) continue;
+    const cs = getComputedStyle(el);
+    g.globalAlpha = a;
+    g.strokeStyle = cs.stroke; g.lineWidth = parseFloat(cs.strokeWidth) || 1;
+    const dash = cs.strokeDasharray && cs.strokeDasharray !== "none" ? cs.strokeDasharray.split(/[\s,]+/).map(parseFloat).filter((n) => n >= 0) : [];
+    g.setLineDash(dash);
+    g.stroke(new Path2D(d));
+  }
+  g.setLineDash([]);
+  for (const el of overlay.querySelectorAll<SVGCircleElement>("circle.tip")) {
+    const r = +(el.getAttribute("r") ?? 0); const a = seen(el);
+    if (!r || a < 0.05) continue;
+    const cs = getComputedStyle(el);
+    g.globalAlpha = a;
+    g.beginPath(); g.arc(+el.getAttribute("cx")!, +el.getAttribute("cy")!, r, 0, Math.PI * 2);
+    g.fillStyle = cs.fill; g.fill();
+    if (cs.stroke && cs.stroke !== "none") { g.strokeStyle = cs.stroke; g.lineWidth = parseFloat(cs.strokeWidth) || 1; g.stroke(); }
+  }
+  // a rounded badge with its number, from the element's own look
+  const badge = (el: HTMLElement, round: boolean) => {
+    const b = box(el), cs = getComputedStyle(el);
+    const fill = cs.backgroundColor, line = cs.borderTopColor, lw = parseFloat(cs.borderTopWidth) || 0;
+    g.beginPath();
+    if (round) g.arc(b.x + b.w / 2, b.y + b.h / 2, b.w / 2 - lw / 2, 0, Math.PI * 2);
+    else g.roundRect(b.x, b.y, b.w, b.h, parseFloat(cs.borderTopLeftRadius) || 3);
+    if (fill && !/rgba\(0, 0, 0, 0\)|transparent/.test(fill)) { g.fillStyle = fill; g.fill(); }
+    if (lw) { g.strokeStyle = line; g.lineWidth = lw; g.setLineDash(cs.borderTopStyle === "dashed" ? [3, 2] : []); g.stroke(); g.setLineDash([]); }
+    g.fillStyle = cs.color; g.font = cs.font; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(el.textContent ?? "", b.x + b.w / 2, b.y + b.h / 2 + 0.5);
+  };
+  for (const el of labelsEl.querySelectorAll<HTMLElement>(".label:not(.off)")) {
+    const a = seen(el);
+    if (a < 0.05) continue;
+    g.globalAlpha = a;
+    badge(el.querySelector<HTMLElement>(".n")!, false);
+    const t = el.querySelector<HTMLElement>(".t")!;
+    const b = box(t), cs = getComputedStyle(t), right = el.dataset.side === "left";
+    if (blank) {
+      // a line to write the name on
+      g.strokeStyle = "rgba(255,255,255,.45)"; g.lineWidth = 1;
+      const w = 150, x0 = right ? b.x + b.w - w : b.x, y = b.y + b.h / 2 + 7;
+      g.beginPath(); g.moveTo(x0, y); g.lineTo(x0 + w, y); g.stroke();
+      continue;
+    }
+    g.fillStyle = el.classList.contains("dim") ? "#c9c9c9" : "#f2f2f2"; g.font = cs.font; g.textBaseline = "middle"; g.textAlign = right ? "right" : "left";
+    // wrap to the element's width, as the label shows it
+    const words = (t.textContent ?? "").split(" "), lines: string[] = [];
+    let line = "";
+    for (const w of words) { const next = line ? `${line} ${w}` : w; if (g.measureText(next).width > b.w + 1 && line) { lines.push(line); line = w; } else line = next; }
+    if (line) lines.push(line);
+    const lh = parseFloat(cs.lineHeight) || 15, y0 = b.y + b.h / 2 - ((lines.length - 1) * lh) / 2;
+    lines.forEach((l, i) => g.fillText(l, right ? b.x + b.w : b.x, y0 + i * lh));
+  }
+  for (const el of labelsEl.querySelectorAll<HTMLElement>(".pin:not(.off)")) {
+    const a = seen(el);
+    if (a < 0.05) continue;
+    g.globalAlpha = a;
+    badge(el, true);
+  }
+  g.globalAlpha = 1;
+  // the figure's corner titles
+  for (const el of document.querySelectorAll<HTMLElement>(".corner.fig, .corner.title, .corner.credit")) {
+    if (seen(el) < 0.05) continue;
+    const b = box(el), cs = getComputedStyle(el);
+    g.fillStyle = cs.color; g.font = cs.font; g.textBaseline = "top";
+    g.textAlign = cs.textAlign === "right" || b.x > W / 2 ? "right" : "left";
+    const text = cs.textTransform === "uppercase" ? (el.textContent ?? "").toUpperCase() : el.textContent ?? "";
+    g.fillText(text, g.textAlign === "right" ? b.x + b.w : b.x, b.y);
+  }
+  if (blank) {
+    g.fillStyle = "rgba(255,255,255,.55)"; g.font = `500 12px ${getComputedStyle(document.body).fontFamily}`; g.textAlign = "left"; g.textBaseline = "bottom";
+    g.fillText("Name: ______________________    Date: __________", 18, H - 16);
+  }
+  return c.toDataURL("image/png");
+}
 applyTheme(theme);
 
 /* ---------------- size and loop */
@@ -1244,19 +1860,38 @@ function resize() {
     camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
   }
   controls.update();
+  fitHint();
 }
 new ResizeObserver(resize).observe(stage);
+/** The corner hint never runs under the toolbar: it shortens, then hides, as the window narrows. */
+function fitHint() {
+  const hint = document.querySelector<HTMLElement>(".corner.hint");
+  const tools = document.querySelector<HTMLElement>(".tools");
+  if (!hint || !tools) return;
+  hint.style.maxWidth = "";
+  hint.hidden = false;
+  const room = tools.getBoundingClientRect().left - hint.getBoundingClientRect().left - 20;
+  if (room < 150) hint.hidden = true;
+  else hint.style.maxWidth = `${Math.floor(room)}px`;
+}
+new ResizeObserver(fitHint).observe(document.querySelector(".tools") ?? stage);
 
 let frame = 0, last = performance.now(), running = true;
+const camPrev = new THREE.Vector3(), camDir = new THREE.Vector3();
+let lastMove = 0;
 function loop(now: number) {
   if (!running) return;
   const dt = clamp((now - last) / 1000, 0, 0.1);
+  frameDt = dt || 1 / 60;
   last = now;
   if (fly) {
     const t = clamp((now - fly.t0) / fly.dur, 0, 1);
     const k = ease(t);
     controls.target.lerpVectors(fly.fromT, fly.toT, k);
-    camera.position.lerpVectors(fly.fromP, fly.toP, k);
+    qK.slerpQuaternions(qI, fly.turn, k);
+    camera.position.copy(fly.fromDir).applyQuaternion(qK).multiplyScalar(THREE.MathUtils.lerp(fly.fromLen, fly.toLen, k)).add(controls.target);
+    // turn "up" with the swing so the picture does not roll
+    camera.up.copy(fly.fromUp).applyQuaternion(qK).normalize();
     if (t >= 1) fly = null;
   }
   if (controls.autoRotate && !fly) {
@@ -1264,6 +1899,13 @@ function loop(now: number) {
     camera.position.copy(controls.target).add(off);
   }
   controls.update();
+  // once the model has come to rest at a new angle, move the label points to what is
+  // now in front (the femur's label goes to its back when you look from behind)
+  if (!camPrev.equals(camera.position)) { camPrev.copy(camera.position); lastMove = now; }
+  else if (!fly && now - lastMove > 280 && camDir.copy(camera.position).sub(controls.target).normalize().angleTo(anchorDir) > 0.6) {
+    placeAnchors();
+    occlusion();
+  }
   if (flowing) { flowT += dt; placeFlows(); }
   if (composer && aoOn) composer.render(dt);
   else renderer.render(scene, camera);
@@ -1282,6 +1924,7 @@ function init() {
   resize();
   placeAnchors();
   buildChrome();
+  syncBadges();
   paint();
   setFlow(flowing);
   syncSpin();

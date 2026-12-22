@@ -1,18 +1,37 @@
-import { getOrCreate } from "@/lib/anatomy/service";
+import { enrichFacts, getOrCreate } from "@/lib/anatomy/service";
 
 export const maxDuration = 300;
+
+// Online, anyone can open the site: cap how often one visitor can ask for models,
+// so a stranger cannot use up the Gemini quota (per server instance, reset hourly).
+const LIMIT = 25, WINDOW = 60 * 60 * 1000;
+const hits = new Map<string, { n: number; t: number }>();
+function allowed(request: Request) {
+  if (process.env.NODE_ENV !== "production") return true;
+  const ip = (request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "anon";
+  const now = Date.now();
+  const h = hits.get(ip);
+  if (!h || now - h.t > WINDOW) { hits.set(ip, { n: 1, t: now }); return true; }
+  return ++h.n <= LIMIT;
+}
 
 
 // POST { query, force? } -> text/event-stream of status | progress | done | error.
 export async function POST(request: Request) {
-  let body: { query?: unknown; force?: unknown; replan?: unknown } = {};
+  let body: { query?: unknown; force?: unknown; replan?: unknown; facts?: unknown } = {};
   try {
     body = await request.json();
   } catch {}
   const query = typeof body.query === "string" ? body.query.slice(0, 120) : "";
+  if (!allowed(request)) {
+    const msg = "Too many models asked for from this device in the last hour. Try again later, or open one from the list.";
+    return new Response(`event: error\ndata: ${JSON.stringify({ message: msg })}\n\n`, { headers: { "content-type": "text/event-stream; charset=utf-8" } });
+  }
   // replan (development only): rebuild a real-anatomy model from its saved plan, no Gemini call
   const replan = body.replan === true && process.env.NODE_ENV !== "production";
   const force = body.force === true || replan;
+  // facts (development only): add exam facts to a saved model
+  const facts = body.facts === true && process.env.NODE_ENV !== "production";
 
   const enc = new TextEncoder();
   let closed = false;
@@ -28,7 +47,9 @@ export async function POST(request: Request) {
       };
       const ping = setInterval(() => send("ping", {}), 15000);
       try {
-        const { entry, cached } = await getOrCreate(query, force, (e) => send("progress", e), replan);
+        const { entry, cached } = facts
+          ? { entry: await enrichFacts(query, (e) => send("progress", e)), cached: false }
+          : await getOrCreate(query, force, (e) => send("progress", e), replan);
         send("done", { entry, cached });
       } catch (e) {
         console.error(`[generate] "${query}" failed:`, (e as Error)?.message ?? e);

@@ -79,10 +79,13 @@ if (window.top === window) { const m = document.createElement("meta"); m.name = 
     <div class="k" id="info-k"></div>
     <h2 id="info-name"></h2>
     <p id="info-desc"></p>
+    <dl class="facts" id="info-facts" hidden></dl>
+    <p class="pearl" id="info-pearl" hidden></p>
     <p class="sick-note" id="info-sick" hidden></p>
     <div class="acts">
       <button class="btn act" id="act-hide" type="button" title="Peel this part away to see what lies beneath">${icon('<path d="M3 3l18 18"/><path d="M10.6 6.1A10 10 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-2.4 3M6.6 6.6C4.3 8.1 3 12 3 12s4 6 9 6c1.6 0 3-.4 4.3-1.1"/>')}<span>Go deeper</span></button>
       <button class="btn act" id="act-xray" type="button" aria-pressed="false" title="Make this part see-through">${icon('<circle cx="12" cy="12" r="8" stroke-dasharray="2.5 2.5"/><circle cx="12" cy="12" r="3"/>')}<span>X-ray</span></button>
+      <button class="btn act detail" id="act-detail" type="button" hidden title="Open a 3D model of just this part with every textbook landmark labelled">${icon('<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/>')}<span>Inspect in Detail →</span></button>
       <button class="btn act" id="act-only" type="button" title="Show only this part">${icon('<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>')}<span>Only this</span></button>
     </div>
     <div class="nav">
@@ -109,6 +112,10 @@ if (window.top === window) { const m = document.createElement("meta"); m.name = 
     <button class="btn" id="btn-layers" type="button" aria-label="Tissue layers">${icon('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>')}<span>Layers</span></button>
     <button class="btn" id="btn-showall" type="button" hidden aria-label="Show everything again">${icon('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>')}<span>Show all</span></button>
     <button class="btn" id="btn-labels" type="button" aria-pressed="true" aria-label="Show labels">${icon('<path d="M4 7h10M4 12h7M4 17h10"/><circle cx="19" cy="12" r="2"/>')}<span>Labels</span></button>
+    <div class="levels" id="levels" role="group" aria-label="How many labels" hidden>
+      <button class="btn" type="button" data-level="basic" aria-pressed="true" title="Core landmarks only">Basic</button>
+      <button class="btn" type="button" data-level="advanced" aria-pressed="false" title="Every labelled part, small branches too">Detailed</button>
+    </div>
     <button class="btn" id="btn-parts" type="button" aria-label="Parts list">${icon('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>')}</button>
     <button class="btn" id="btn-out" type="button" aria-label="Zoom out">${icon('<path d="M5 12h14"/>')}</button>
     <button class="btn" id="btn-in" type="button" aria-label="Zoom in">${icon('<path d="M12 5v14M5 12h14"/>')}</button>

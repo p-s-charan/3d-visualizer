@@ -6,6 +6,8 @@ import "server-only";
 const API = "https://generativelanguage.googleapis.com/v1beta";
 
 export class GeminiError extends Error {
+  /** every model answered "busy" or "rate limited": worth waiting and trying again */
+  busy = false;
   constructor(message: string, public status = 500) {
     super(message);
   }
@@ -49,10 +51,11 @@ export async function candidateModels(): Promise<string[]> {
         .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
         .map((m) => m.name.replace(/^models\//, ""))
         .filter((id) => /^gemini-[\d.]+-(flash|pro)/.test(id))
-        .filter((id) => !/(image|tts|audio|live|embedding|thinking-exp|robotics|computer-use)/.test(id));
-      // Newest first; plain Flash before Pro (free tier is generous for Flash), Lite last.
+        .filter((id) => !/(image|tts|audio|live|embedding|thinking-exp|robotics|computer-use|customtools|transcribe)/.test(id));
+      // Newest first: plain Flash, then Flash-Lite (a separate pool that is
+      // often free when Flash is busy), then Pro (small free quota) as the last backup.
       const rank = (id: string) =>
-        (/-flash(?!-lite)/.test(id) ? 0 : /-pro/.test(id) ? 1 : 2) + (/preview|exp/.test(id) ? 0.5 : 0);
+        (/-flash(?!-lite)/.test(id) ? 0 : /-flash-lite/.test(id) ? 1 : 2) + (/preview|exp/.test(id) ? 0.5 : 0);
       models.sort((a, b) => rank(a) - rank(b) || versionOf(b) - versionOf(a));
     } else if (res.status === 400 || res.status === 401 || res.status === 403) {
       throw new GeminiError("Gemini rejected the API key. Check GEMINI_API_KEY in .env.local.", 401);
@@ -60,8 +63,17 @@ export async function candidateModels(): Promise<string[]> {
   } catch (e) {
     if (e instanceof GeminiError) throw e;
   }
-  if (!models.length) models = ["gemini-flash-latest", "gemini-2.5-flash"];
-  modelCache = { at: Date.now(), models: models.slice(0, 4) };
+  // up to 5 Flash, 2 Flash-Lite and 1 Pro backups, then Google's "latest" aliases
+  const pick = (re: RegExp, n: number) => models.filter((m) => re.test(m)).slice(0, n);
+  models = [
+    ...pick(/-flash(?!-lite)/, 5),
+    ...pick(/-flash-lite/, 2),
+    ...pick(/-pro/, 1),
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
+  ];
+  models = [...new Set(models)];
+  modelCache = { at: Date.now(), models };
   return preferred ? [preferred, ...modelCache.models.filter((m) => m !== preferred)] : modelCache.models;
 }
 
@@ -81,9 +93,37 @@ export type StreamOpts = {
 // them instead of spending a request (and free-tier quota) on a known 400.
 const rejectedLevels = new Map<string, Set<string>>();
 
+// When every model is busy (503) or rate-limited (429), wait and go round again.
+const BUSY_WAITS = [6, 15, 30];
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => { clearTimeout(t); resolve(); });
+  });
+
 export async function generate(opts: StreamOpts): Promise<{ text: string; model: string }> {
   const models = await candidateModels();
+  for (let round = 0; ; round++) {
+    try {
+      return await generateRound(models, opts);
+    } catch (e) {
+      const err = e as GeminiError;
+      const busy = err instanceof GeminiError && err.busy;
+      if (!busy || round >= BUSY_WAITS.length || opts.signal?.aborted) {
+        if (busy) throw new GeminiError("Every Gemini model is busy right now (Google's free tier is overloaded). Please try again in a few minutes.", 503);
+        throw err;
+      }
+      const wait = BUSY_WAITS[round];
+      log(`all ${models.length} models busy, round ${round + 1}; waiting ${wait}s`);
+      opts.onModel?.(`all models busy · retrying in ${wait}s`);
+      await sleep(wait * 1000, opts.signal);
+    }
+  }
+}
+
+async function generateRound(models: string[], opts: StreamOpts): Promise<{ text: string; model: string }> {
   let lastErr: GeminiError | null = null;
+  let allBusy = true;
   for (const model of models) {
     try {
       opts.onModel?.(model);
@@ -104,10 +144,14 @@ export async function generate(opts: StreamOpts): Promise<{ text: string; model:
       if (opts.signal?.aborted) throw err;
       lastErr = err;
       if (![404, 429, 500, 502, 503, 504].includes(err.status)) throw err;
+      // a model that is missing, or broke mid-answer, is not just busy
+      if (![404, 429, 503].includes(err.status)) allBusy = false;
       console.log(`[gemini] falling back from ${model}: ${err.status} ${err.message}`);
     }
   }
-  throw lastErr ?? new GeminiError("No Gemini model was available.");
+  const out = lastErr ?? new GeminiError("No Gemini model was available.");
+  out.busy = allBusy && !!lastErr;
+  throw out;
 }
 
 const log = (...a: unknown[]) => console.log("[gemini]", ...a);

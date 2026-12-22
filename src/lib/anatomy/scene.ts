@@ -38,8 +38,52 @@ export type Part = {
   /** Outer layer: cut open by the cutaway so the inside shows. */
   shell?: boolean;
   anchor?: Vec3;
+  /** label colour: red arteries, blue veins, amber valves/muscle, neutral walls and the rest */
+  category?: PartCategory;
+  /** "surface" labels show with the cutaway closed, "internal" ones with it open */
+  depth?: PartDepth;
+  /** "basic" parts are labelled in Basic mode; "advanced" ones only in Detailed */
+  level?: PartLevel;
+  /** the region or functional group it belongs to, for the filter pills ("Cortex & Lobes", "Valves") */
+  region?: string;
+  /** high-yield exam facts shown on its card (origin, insertion, nerve, action, course, supply, clinical pearl) */
+  facts?: Facts;
   shapes: Shape[];
 };
+export const PART_CATEGORIES = ["artery", "vein", "valve_muscle", "chamber"] as const;
+export type PartCategory = (typeof PART_CATEGORIES)[number];
+export type PartDepth = "surface" | "internal" | "both";
+export type PartLevel = "basic" | "advanced";
+/** the optional study tags of a part, checked */
+export const FACT_KEYS = ["origin", "insertion", "nerve", "action", "course", "branches", "supplies", "articulations", "attachments", "passes", "clinical"] as const;
+export type Facts = Partial<Record<(typeof FACT_KEYS)[number], string>>;
+/** Keep the known fact fields, as short plain strings. */
+export function factsOf(v: unknown): Facts | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const alias: Record<string, string> = { innervation: "nerve", nerve_supply: "nerve", supply: "supplies", territory: "supplies", function: "action", clinical_pearl: "clinical", clinical_correlation: "clinical", passing: "passes", articulates: "articulations" };
+  const out: Facts = {};
+  for (const [k0, val] of Object.entries(o)) {
+    const k = (alias[k0.toLowerCase()] ?? k0.toLowerCase()) as (typeof FACT_KEYS)[number];
+    if (!(FACT_KEYS as readonly string[]).includes(k) || typeof val !== "string") continue;
+    const t = val.replace(/\s+/g, " ").trim().slice(0, 320);
+    if (t && !/^(n\/a|none|-|not applicable)\.?$/i.test(t)) out[k] = t;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+export function studyTags(o: Record<string, unknown>): Pick<Part, "category" | "depth" | "level" | "facts" | "region"> {
+  const region = typeof o.region === "string" ? o.region.replace(/\s+/g, " ").trim().slice(0, 32) : "";
+  const cat = String(o.category ?? "").toLowerCase();
+  const depth = String(o.depth ?? "").toLowerCase();
+  const level = String(o.level ?? o.complexity ?? "").toLowerCase();
+  return {
+    ...((PART_CATEGORIES as readonly string[]).includes(cat) ? { category: cat as PartCategory } : {}),
+    ...(depth === "surface" || depth === "internal" || depth === "both" ? { depth } : depth === "external" ? { depth: "surface" as const } : {}),
+    ...(level === "basic" || level === "advanced" ? { level } : level === "detailed" ? { level: "advanced" as const } : {}),
+    ...(factsOf(o.facts) ? { facts: factsOf(o.facts) } : {}),
+    ...(region ? { region } : {}),
+  };
+}
 
 export type Flow = { tone: "red" | "blue" | "green" | "amber" | "cyan" | "yellow"; speed?: number; r?: number; path: Vec3[] };
 
@@ -82,7 +126,35 @@ export type Scene = {
   conditions?: Condition[];
   /** the word for them: "Diseased" for anatomy, "Faulty" for machines */
   conditionLabel?: string;
+  /** which side of the body a one-sided region is (sets which way "medial" points) */
+  side?: "left" | "right" | "both";
+  /** named points on parts, as a textbook figure labels them (medial epicondyle, apex of heart) */
+  landmarks?: Landmark[];
 };
+/**
+ * A landmark is placed on its part's own surface from words: a slab along the
+ * body ("proximal", "upper", "middle", "lower", "distal"), the direction to go
+ * furthest in ("medial", "lateral", "anterior", "posterior", "superior",
+ * "inferior", "left", "right") and "center" to stay near the midline of the part.
+ */
+export type Landmark = { part: string; name: string; desc: string; at: string; level?: PartLevel; facts?: Facts; region?: string };
+export function landmarksOf(v: unknown, parts: Part[]): Landmark[] {
+  const out: Landmark[] = [];
+  for (const raw of Array.isArray(v) ? v.slice(0, 80) : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const o = raw as Record<string, unknown>;
+    const k = str(o.part, 60).toLowerCase().trim();
+    const part = parts.find((p) => p.id === slug(k) || p.name.toLowerCase() === k)?.id;
+    const name = str(o.name, 60);
+    const at = str(o.at, 80).toLowerCase().replace(/[^a-z0-9% ,-]/g, " ").replace(/\s+/g, " ").trim();
+    if (!part || !name || !at) continue;
+    const level = String(o.level ?? "").toLowerCase();
+    const facts = factsOf(o.facts);
+    const region = str(o.region, 32);
+    out.push({ part, name, desc: str(o.desc, 400), at, ...(level === "basic" || level === "advanced" ? { level } : {}), ...(facts ? { facts } : {}), ...(region ? { region } : {}) });
+  }
+  return out;
+}
 
 export const MATERIAL_NAMES = [
   // anatomy
@@ -189,7 +261,7 @@ function shape(v: unknown, depth = 0): Shape | null {
     case "torus":
       return { type: "torus", r: num(o.r, 10, 0.05, LIMIT), tube: num(o.tube, 2, 0.02, LIMIT), arc: num(o.arc, 360, 1, 360), ...p };
     case "mesh": {
-      if (typeof o.ref !== "string" || !/^FJ\d{1,6}$/.test(o.ref)) return null;
+      if (typeof o.ref !== "string" || !/^FJ\d{1,6}(-[LR])?$/.test(o.ref)) return null;
       // real meshes are in millimetres: their offset into the ±100 box can be large
       const pos = vec(o.pos, undefined, -5000, 5000);
       return { type: "mesh", ref: o.ref, ...p, ...(pos ? { pos } : {}) };
@@ -269,6 +341,7 @@ export function validateScene(data: unknown, fallbackTitle: string): Scene | nul
       ...(color ? { color } : {}),
       ...(o.shell === true ? { shell: true } : {}),
       ...(vec(o.anchor) ? { anchor: vec(o.anchor) } : {}),
+      ...studyTags(o),
       shapes,
     });
   }
@@ -298,6 +371,8 @@ export function validateScene(data: unknown, fallbackTitle: string): Scene | nul
     ...(focusOf(d.focus) ? { focus: focusOf(d.focus) } : {}),
     ...(conditionsOf(d.conditions, parts).length ? { conditions: conditionsOf(d.conditions, parts) } : {}),
     ...(str(d.conditionLabel, 20) ? { conditionLabel: str(d.conditionLabel, 20) } : {}),
+    ...(d.side === "left" || d.side === "right" || d.side === "both" ? { side: d.side } : {}),
+    ...(landmarksOf(d.landmarks, parts).length ? { landmarks: landmarksOf(d.landmarks, parts) } : {}),
   };
 }
 

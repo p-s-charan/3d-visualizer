@@ -43,8 +43,21 @@ function readRecent(): Entry[] {
   }
 }
 
+const crumbTitle = (q: string) =>
+  q.replace(/\s+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase());
+
 export default function Explorer() {
   const [query, setQuery] = useState("");
+  /** the broader view a detailed one was opened from (breadcrumb back to it) */
+  const [crumb, setCrumb] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const exportMenu = useRef<HTMLDetailsElement>(null);
+  const exportSheet = (blank: boolean) => {
+    exportMenu.current?.removeAttribute("open");
+    setExporting(true);
+    frameRef.current?.contentWindow?.postMessage({ type: "anatomy:export", blank }, "*");
+    setTimeout(() => setExporting(false), 8000);
+  };
   const [state, setState] = useState<State>({ kind: "idle" });
   const [recent, setRecent] = useState<Entry[]>([]);
   const [theme, setTheme] = useState<Theme>("light");
@@ -90,15 +103,43 @@ export default function Explorer() {
       .catch(() => {});
   }, [remember]);
 
+  // ---------- "View in detail" from inside a model opens that part as its own model
+  const runRef = useRef<(q: string) => void>(() => {});
+  const shownRef = useRef<string | null>(null);
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      if (e.source !== frameRef.current?.contentWindow) return;
+      const d = e.data as { type?: string; query?: unknown };
+      if (d?.type === "anatomy:detail" && typeof d.query === "string" && d.query.length < 120) runRef.current(d.query);
+      // a study sheet the figure drew: save it (the sandboxed frame cannot download by itself)
+      const x = e.data as { type?: string; url?: unknown; name?: unknown; error?: unknown };
+      if (x?.type === "anatomy:exported") {
+        setExporting(false);
+        if (typeof x.url !== "string" || !x.url.startsWith("data:image/png;base64,")) return;
+        const a = document.createElement("a");
+        a.href = x.url;
+        a.download = typeof x.name === "string" ? x.name.slice(0, 120) : "anatomy.png";
+        document.body.append(a);
+        a.click();
+        a.remove();
+      }
+    };
+    addEventListener("message", on);
+    return () => removeEventListener("message", on);
+  }, []);
+
   // ---------- generation
   const run = useCallback(
-    async (raw: string, opts: { force?: boolean; push?: boolean } = {}) => {
+    async (raw: string, opts: { force?: boolean; push?: boolean; from?: string | null } = {}) => {
       const q = raw.trim();
       if (!q) return;
       setQuery(q);
+      if (!opts.force) setCrumb(opts.from ?? null); // a regenerate keeps the trail; anything else starts its own
       if (opts.push !== false) {
         const url = new URL(location.href);
         url.searchParams.set("q", q);
+        if (opts.from) url.searchParams.set("from", opts.from);
+        else url.searchParams.delete("from");
         history.pushState({ q }, "", url);
       }
       // Instant path: already seen in this browser.
@@ -165,15 +206,23 @@ export default function Explorer() {
     },
     [remember],
   );
+  useEffect(() => {
+    runRef.current = (q) => void run(q, { from: shownRef.current });
+  }, [run]);
+  useEffect(() => {
+    shownRef.current = state.kind === "ready" ? state.entry.query : null;
+  }, [state]);
 
   // ---------- URL (?q=) and back/forward
   useEffect(() => {
-    const q = new URL(location.href).searchParams.get("q");
+    const u = new URL(location.href);
+    const q = u.searchParams.get("q");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- browser-only state, read once after hydration
-    if (q) run(q, { push: false });
+    if (q) run(q, { push: false, from: u.searchParams.get("from") });
     const onPop = () => {
-      const q2 = new URL(location.href).searchParams.get("q");
-      if (q2) run(q2, { push: false });
+      const u2 = new URL(location.href);
+      const q2 = u2.searchParams.get("q");
+      if (q2) run(q2, { push: false, from: u2.searchParams.get("from") });
       else {
         abortRef.current?.abort();
         setState({ kind: "idle" });
@@ -247,7 +296,7 @@ export default function Explorer() {
       <header className="bar">
         <button className="brand" onClick={home} aria-label="Home">
           <IsoMark />
-          <span>Anatomy</span>
+          <span>3D Visualizer</span>
         </button>
         <form className="search" onSubmit={submit} role="search">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -361,9 +410,34 @@ export default function Explorer() {
         {state.kind === "ready" && (
           <section className="viewer-wrap">
             <div className="viewer-head">
-              <h1 title={state.entry.summary}>{state.entry.title}</h1>
+              {crumb && norm(crumb) !== norm(state.entry.query) ? (
+                <nav className="crumbs" aria-label="Breadcrumb">
+                  <button type="button" onClick={() => run(crumb, { from: null })} title={`Back to ${crumbTitle(crumb)}`}>
+                    {crumbTitle(crumb)}
+                  </button>
+                  <span aria-hidden="true">›</span>
+                  <h1 title={state.entry.summary} aria-current="page">{state.entry.title}</h1>
+                </nav>
+              ) : (
+                <h1 title={state.entry.summary}>{state.entry.title}</h1>
+              )}
               {state.cached && <span className="badge">cached</span>}
               <span className="spacer" />
+              <details className="export" ref={exportMenu}>
+                <summary className="ghost sm" aria-busy={exporting}>
+                  {exporting ? "Exporting…" : "Export PNG"}
+                </summary>
+                <div className="menu" role="menu">
+                  <button type="button" role="menuitem" onClick={() => exportSheet(false)}>
+                    <b>Labeled plate</b>
+                    <span>This view with every line, number and name</span>
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => exportSheet(true)}>
+                    <b>Blank worksheet</b>
+                    <span>Same lines and numbers, names left blank to fill in</span>
+                  </button>
+                </div>
+              </details>
               <button className="ghost sm" onClick={() => run(state.entry.query, { force: true, push: false })}>
                 Regenerate
               </button>

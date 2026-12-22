@@ -1,7 +1,7 @@
 import "server-only";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { conditionsOf, type Part, type Scene, type Shape, type Vec3 } from "./scene";
+import { conditionsOf, landmarksOf, studyTags, type Part, type Scene, type Shape, type Vec3 } from "./scene";
 import { extraKey, extraShapes, kneeExtras } from "./supplements";
 
 // Real human anatomy from BodyParts3D: meshes of individual bones, muscles,
@@ -71,12 +71,18 @@ export function resolve(name: string, wanted: "left" | "right" | "both"): string
   // left-sided pieces). One-sided structures (the left coronary artery) are taken as they are.
   const pick = <T extends { side: string }>(xs: T[]) => {
     if (side === "both") return xs;
+    // a side written in the name takes exactly that copy when there is one
+    const exact = named ? xs.filter((x) => x.side === named) : [];
+    if (exact.length) return exact;
     const same = xs.filter((x) => !x.side || x.side === side);
     return same.length || named ? same : xs;
   };
   const s = pick(c.structures.filter((x) => x.key === k));
-  if (s.length) return s.map((x) => x.id);
   const g = pick(c.compounds.filter((x) => x.key === k));
+  // "wall of left ventricle": a group on the named side beats a structure with no side
+  if (named && s.length && s.every((x) => !x.side) && g.some((x) => x.side === named))
+    return [...new Set(g.filter((x) => x.side === named).flatMap((x) => x.ids))].slice(0, 80);
+  if (s.length) return s.map((x) => x.id);
   if (g.length) return [...new Set(g.flatMap((x) => x.ids))].slice(0, 80);
   // forgiving match: "vastus lateralis muscle" → "vastus lateralis"
   const loose = pick(c.structures.filter((x) => x.key.length > 5 && ` ${k} `.includes(` ${x.key} `)));
@@ -107,7 +113,7 @@ export function tissueOf(id: string): string {
 }
 
 export function meshBase64(id: string): string | null {
-  if (!/^FJ\d+$/.test(id)) return null;
+  if (!/^FJ\d+(-[LR])?$/.test(id)) return null;
   try {
     return readFileSync(path.join(DIR, "mesh", `${id}.bin`)).toString("base64");
   } catch {
@@ -124,11 +130,13 @@ export type AnatomyPlan = {
   side?: string;
   view?: string;
   cut?: { axis?: string; side?: number } | null;
-  parts?: { name?: string; desc?: string; structures?: string[]; shell?: boolean }[];
+  parts?: { name?: string; desc?: string; structures?: string[]; shell?: boolean; category?: string; depth?: string; level?: string }[];
   /** structures the opening view centres on (the subject itself, e.g. the knee joint line) */
   focus?: string[];
   /** diseased states: effects name the plan's own parts */
   conditions?: unknown[];
+  /** textbook landmarks on the plan's parts */
+  landmarks?: unknown[];
 };
 
 const MATERIAL: Record<string, string> = {
@@ -144,7 +152,7 @@ export function planToScene(plan: AnatomyPlan, fallbackTitle: string): { scene: 
   const side = plan.side === "left" ? "left" : plan.side === "both" ? "both" : "right";
   const missing: string[] = [];
   const used = new Set<string>();
-  const raw: { name: string; desc: string; ids: string[]; shell: boolean; extras: string[] }[] = [];
+  const raw: { name: string; desc: string; ids: string[]; shell: boolean; extras: string[]; tags: ReturnType<typeof studyTags> }[] = [];
   const takenExtras = new Set<string>();
   for (const p of (plan.parts ?? []).slice(0, 40)) {
     const ids: string[] = [];
@@ -157,7 +165,7 @@ export function planToScene(plan: AnatomyPlan, fallbackTitle: string): { scene: 
       if (!r.length) missing.push(String(s));
       r.forEach((id) => { used.add(id); ids.push(id); });
     }
-    if ((ids.length || extras.length) && p.name) raw.push({ name: String(p.name).slice(0, 60), desc: String(p.desc ?? "").slice(0, 600), ids: ids.slice(0, 80), shell: !!p.shell, extras });
+    if ((ids.length || extras.length) && p.name) raw.push({ name: String(p.name).slice(0, 60), desc: String(p.desc ?? "").slice(0, 600), ids: ids.slice(0, 80), shell: !!p.shell, extras, tags: studyTags(p as Record<string, unknown>) });
   }
   // Drop strays far from the region (a wrongly matched structure elsewhere in the body).
   const ctr = (id: string) => { const s = c.byId.get(id)!; return [0, 1, 2].map((a) => (s.min[a] + s.max[a]) / 2); };
@@ -168,7 +176,8 @@ export function planToScene(plan: AnatomyPlan, fallbackTitle: string): { scene: 
   const limit = Math.max(150, ds[Math.floor(ds.length * 0.75)] * 2.2);
   for (const p of raw) p.ids = p.ids.filter((id) => { const ok = dist(id) <= limit; if (!ok) { used.delete(id); missing.push(`(far) ${c.byId.get(id)!.name}`); } return ok; });
   for (let i = raw.length - 1; i >= 0; i--) if (!raw[i].ids.length && !raw[i].extras.length) raw.splice(i, 1);
-  if (raw.length < 3) return null;
+  // a single structure studied in detail is one part with many landmarks
+  if (raw.length < (Array.isArray(plan.landmarks) && plan.landmarks.length >= 8 ? 1 : 3)) return null;
 
   // Fit the real millimetre coordinates into the viewer's ±100 box:
   // BodyParts3D has z up and -y forward; the viewer has y up and +z toward you.
@@ -204,11 +213,14 @@ export function planToScene(plan: AnatomyPlan, fallbackTitle: string): { scene: 
     const shapes: Shape[] = p.ids.map(meshShape);
     for (const ex of p.extras) if (knee?.[ex]) shapes.push(...extraShapes(knee[ex], toScene, k, sceneDir));
     if (!shapes.length) { missing.push(...p.extras); continue; }
-    const cls = Object.entries(count).sort((a, b) => b[1] - a[1])[0][0];
+    let cls = Object.entries(count).sort((a, b) => b[1] - a[1])[0][0];
+    // a vessel tagged by the blood it carries is drawn in that colour (the coronary sinus is a vein)
+    if (p.tags.category === "vein" && cls === "artery") cls = "vein";
+    if (p.tags.category === "artery" && cls === "vein") cls = "artery";
     let id = slug(p.name);
     while (ids.has(id)) id += "-2";
     ids.add(id);
-    parts.push({ id, name: p.name, desc: p.desc, material: MATERIAL[cls] ?? "organ", shell: p.shell || undefined, shapes } as Part);
+    parts.push({ id, name: p.name, desc: p.desc, material: MATERIAL[cls] ?? "organ", shell: p.shell || undefined, ...p.tags, shapes } as Part);
   }
 
   // opening view: centred on the subject, not on the whole length of the muscles that reach it
@@ -235,7 +247,9 @@ export function planToScene(plan: AnatomyPlan, fallbackTitle: string): { scene: 
     title: String(plan.title || fallbackTitle).slice(0, 80),
     summary: String(plan.summary ?? "").slice(0, 400),
     flowLabel: "Flow",
+    side,
     parts,
+    ...(landmarksOf(plan.landmarks, parts).length ? { landmarks: landmarksOf(plan.landmarks, parts) } : {}),
     flows: [],
     credit: BP3D_CREDIT,
     ...(focus ? { focus } : {}),

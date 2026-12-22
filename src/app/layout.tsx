@@ -6,9 +6,9 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Anatomy · interactive 3D cutaways",
+  title: "3D Visualizer · interactive 3D models",
   description: "Type any body part or machine and get a 3D model you can rotate, cut open and explore, with clickable parts and animated flow.",
-  appleWebApp: { capable: true, title: "Anatomy", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "3D Visualizer", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {
