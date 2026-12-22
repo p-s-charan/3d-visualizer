@@ -115,10 +115,25 @@ function depthOf(p: Scene["parts"][number]): PartRT["depth"] {
   return "both";
 }
 // Tissue layers a student can peel away or bring back.
+// Ordered outside in, so "Peel next layer" strips them one step at a time.
 const LAYERS: [string, string][] = [
-  ["skin", "Skin & fat"], ["muscle", "Muscular"], ["ligament", "Ligaments & cartilage"], ["artery", "Arterial"],
-  ["vein", "Venous"], ["nerve", "Nervous"], ["organ", "Organs"], ["bone", "Skeletal / Bones"],
+  ["skin", "Skin & fat"], ["muscle", "Superficial muscles"], ["muscle-deep", "Deep muscles"], ["ligament", "Ligaments & cartilage"],
+  ["vessels", "Vessels & nerves"], ["organ", "Organs"], ["bone", "Skeletal / Bone"],
 ];
+// muscles that lie under others (by name, or tagged internal by the model)
+const DEEP_MUSCLE = /\bdeep\b|profund|intermedius|rotator cuff|brachialis|coracobrachialis|popliteus|semimembranosus|soleus|supinator|quadratus|interosse|lumbrical|tibialis posterior|adductor (brevis|magnus)|psoas|iliacus|multifidus|rotatores|scalen|transvers/i;
+function layerOfPart(p: Scene["parts"][number]): string {
+  const k = layerOf(p.material);
+  if (k === "muscle" && (p.depth === "internal" || DEEP_MUSCLE.test(p.name))) return "muscle-deep";
+  if (k === "artery" || k === "vein" || k === "nerve") return "vessels";
+  return k;
+}
+/** what kind of structure it is, for the part card ("Muscle", "Artery") */
+function kindOf(p: PartRT): string {
+  if (!data.credit) return "";
+  const k = layerOf(data.parts[p.n - 1]?.material ?? "");
+  return ({ skin: "Skin & fat", muscle: p.layer === "muscle-deep" ? "Deep muscle" : "Muscle", ligament: "Ligament / cartilage", artery: "Artery", vein: "Vein", nerve: "Nerve", organ: "Organ", bone: "Bone" } as Record<string, string>)[k] ?? "";
+}
 function layerOf(material: string): string {
   if (/muscle|tendon/.test(material)) return "muscle";
   if (/ligament|cartilage|membrane/.test(material)) return "ligament";
@@ -241,7 +256,7 @@ data.parts.forEach((p, i) => {
     id: p.id, n: i + 1, name: p.name, desc: p.desc, shell: !!p.shell, group, meshes, inners, mats, sets,
     anchor: new THREE.Vector3(), center: box.getCenter(new THREE.Vector3()), radius: size / 2,
     screen: { x: 0, y: 0, z: 0, behind: false }, occluded: false, side: "right",
-    hidden: false, xray: false, layer: layerOf(p.material), facts: p.facts, region: p.region,
+    hidden: false, xray: false, layer: layerOfPart(p), facts: p.facts, region: p.region,
     cat: categoryOf(p), depth: depthOf(p), level: p.level ?? "basic",
     normal: new THREE.Vector3(0, 0, 1), fade: 1, facing: 1,
   };
@@ -451,7 +466,8 @@ const controls = Object.assign(new TrackballControls(camera, renderer.domElement
 controls.target.copy(sphere.center);
 controls.rotateSpeed = 3.2;
 controls.zoomSpeed = 1.1;
-controls.panSpeed = 0.6;
+// two-finger pan on touch screens follows the fingers (the damping multiplies the raw speed about five times)
+controls.panSpeed = matchMedia("(pointer:coarse)").matches ? 0.12 : 0.6;
 controls.dynamicDampingFactor = 0.14;
 controls.minDistance = R * 0.25;
 controls.maxDistance = R * 7;
@@ -637,7 +653,8 @@ function buildChrome() {
         if (isOpen(p)) { expanded.delete(p); if (autoOpen === p) autoOpen = null; } else expanded.add(p);
         syncBadges();
       };
-      badge.addEventListener("click", (e) => { if (!handedOff) flip(e); });
+      // on touch screens the badge is part of the label: a tap opens the part's card and its group together
+      badge.addEventListener("click", (e) => { if (!handedOff && !matchMedia("(pointer:coarse)").matches) flip(e); });
       badge.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(e); } });
       label.append(badge);
       p.badge = badge;
@@ -921,7 +938,7 @@ function paint() {
     p.label?.classList.toggle("faded", !!condition && !p.sick);
     for (const set of p.sets) {
       const m = set.front;
-      const sickGhostOp = p.layer === "bone" ? 0.22 : p.layer === "muscle" || p.layer === "skin" ? 0.05 : 0.12;
+      const sickGhostOp = p.layer === "bone" ? 0.22 : p.layer.startsWith("muscle") || p.layer === "skin" ? 0.05 : 0.12;
       const own = set.base.opacity * (p === selected ? Math.max(alphaOf(p), 0.35) : alphaOf(p));
       const op = ghost ? Math.min(!selected && sickFocus() && !p.sick ? sickGhostOp : p.xray ? 0.13 : 0.16, own) : own;
       m.transparent = op < 1;
@@ -984,7 +1001,20 @@ function showFacts(p: PartRT) {
   // in the Diseased view, the condition's own note on this part comes first
   pearl.textContent = f.clinical ?? "";
   pearl.hidden = !f.clinical;
+  const more = document.getElementById("info-more");
+  if (more) more.hidden = dl.hidden && pearl.hidden;
 }
+/* the key facts drawer: open on wide screens, folded on phones until asked for */
+let factsOpen = innerWidth >= 768 && innerHeight >= 500;
+function syncDrawer() {
+  info.classList.toggle("facts-open", factsOpen);
+  const more = document.getElementById("info-more");
+  if (!more) return;
+  more.setAttribute("aria-expanded", String(factsOpen));
+  more.querySelector("span")!.textContent = factsOpen ? "Hide key facts" : "Key facts: origin, supply, clinical";
+}
+document.getElementById("info-more")?.addEventListener("click", () => { factsOpen = !factsOpen; syncDrawer(); });
+syncDrawer();
 /** Pick a landmark: its part is selected and the card tells about the landmark. */
 function selectMark(m: PartRT) {
   select(m.of!, true, false);
@@ -1009,7 +1039,8 @@ function select(p: PartRT | null, fromUi = false, face = false) {
   stage.classList.toggle("has-sel", !!p);
   stage.classList.toggle("has-sel-ui", !!p);
   if (p) {
-    $("#info-k").textContent = `Part ${pad2(p.n)} of ${pad2(parts.length)}`;
+    const kind = kindOf(p);
+    $("#info-k").textContent = `${kind ? kind + " · " : ""}Part ${pad2(p.n)} of ${pad2(parts.length)}`;
     const det = document.getElementById("act-detail");
     if (det) det.hidden = !detailable(p);
     $("#info-name").textContent = p.name;
@@ -1082,8 +1113,10 @@ function syncDissect() {
   if (selected) {
     $("#act-hide").setAttribute("aria-pressed", String(selected.hidden));
     $("#act-xray").setAttribute("aria-pressed", String(selected.xray));
-    $("#act-xray").querySelector("span")!.textContent = selected.xray ? "Solid" : "X-ray";
+    $("#act-xray").querySelector("span")!.textContent = selected.xray ? "Make solid" : "Fade part";
   }
+  const reset = document.getElementById("act-reset");
+  if (reset) reset.hidden = !changed && !layerAlpha.size;
   layersEl?.querySelectorAll<HTMLButtonElement>("button[data-layer]").forEach((b) => {
     const ps = parts.filter((p) => p.layer === b.dataset.layer);
     const on = ps.some((p) => !p.hidden);
@@ -1363,6 +1396,17 @@ if (layersEl) {
     });
     layersEl.append(row);
   }
+  // strip the next system from the outside in: skin, superficial muscles, deep muscles, vessels…
+  const peel = document.createElement("button");
+  peel.type = "button"; peel.className = "btn lay-all lay-peel"; peel.textContent = "Peel next layer";
+  peel.addEventListener("click", () => {
+    const next = present.find(([k]) => parts.some((p) => p.layer === k && !p.hidden) && present.some(([j]) => j !== k && parts.some((p) => p.layer === j && !p.hidden)));
+    if (!next) return;
+    for (const p of parts) if (p.layer === next[0]) { p.hidden = true; p.xray = false; }
+    if (selected?.hidden) select(null);
+    afterDissect();
+  });
+  layersEl.append(peel);
   const all = document.createElement("button");
   all.type = "button"; all.className = "btn lay-all"; all.textContent = "Show everything";
   all.addEventListener("click", () => { showAll(); layersEl.classList.remove("show"); });
@@ -1380,6 +1424,7 @@ document.getElementById("act-xray")?.addEventListener("click", () => {
   if (!p.xray) select(p, true);
 });
 document.getElementById("act-only")?.addEventListener("click", () => { if (selected) isolate(selected); });
+document.getElementById("act-reset")?.addEventListener("click", () => { const p = selected; showAll(); if (p) select(p, true); });
 /**
  * "View in detail": the major parts of a real-anatomy model (bones, organs and
  * other big structures) open as a model of their own, labelled like a
@@ -1402,8 +1447,10 @@ document.getElementById("act-detail")?.addEventListener("click", () => {
 function pickNear(cx: number, cy: number): PartRT | null {
   const r = renderer.domElement.getBoundingClientRect();
   const x = cx - r.left, y = cy - r.top;
+  // fingers are wider than a mouse pointer: thin vessels and pins get a bigger hit area on touch screens
+  const touch = matchMedia("(pointer:coarse)").matches;
   if (labelsOn) {
-    let best: PartRT | null = null, bd = 10;
+    let best: PartRT | null = null, bd = touch ? 24 : 10;
     for (const p of parts) {
       if (p.hidden || p.screen.behind || (selected && p !== selected && p.occluded)) continue;
       const d = Math.hypot(p.screen.x - x, p.screen.y - y);
@@ -1413,7 +1460,7 @@ function pickNear(cx: number, cy: number): PartRT | null {
   }
   const direct = pick(cx, cy);
   if (direct) return direct;
-  for (const rad of [5, 10])
+  for (const rad of touch ? [8, 16, 24] : [5, 10])
     for (let k = 0; k < 8; k++) {
       const hit = pick(cx + Math.cos((k * Math.PI) / 4) * rad, cy + Math.sin((k * Math.PI) / 4) * rad);
       if (hit) return hit;
@@ -1666,11 +1713,40 @@ levelBtns.forEach((b) => b.addEventListener("click", () => {
 syncLevels();
 // nothing moves through this model: no Play/Pause
 if (!flows.length) $("#btn-flow").hidden = true;
-$("#btn-labels").addEventListener("click", (e) => {
-  labelsOn = !labelsOn;
+/**
+ * View mode. Textbook overview: every label and leader line at once.
+ * Tap to identify: the model on its own; tap a part for its card.
+ */
+function setMode(m: "textbook" | "tap", tell = false) {
+  labelsOn = m === "textbook";
   stage.classList.toggle("no-labels", !labelsOn);
-  (e.currentTarget as HTMLElement).setAttribute("aria-pressed", String(labelsOn));
+  stage.classList.toggle("tap-mode", !labelsOn);
+  const b = $("#btn-labels");
+  b.setAttribute("aria-pressed", String(labelsOn));
+  b.setAttribute("aria-label", labelsOn ? "Textbook overview: every label shown. Switch to Tap to identify" : "Tap to identify: labels hidden. Switch to Textbook overview");
+  b.title = labelsOn ? "Textbook overview (tap for Tap to identify)" : "Tap to identify (tap for Textbook overview)";
+  b.querySelector("span")!.textContent = labelsOn ? "Labels" : "Tap mode";
+  if (tell) parent.postMessage({ type: "anatomy:mode", mode: m }, "*");
+}
+$("#btn-labels").addEventListener("click", () => setMode(labelsOn ? "tap" : "textbook", true));
+// phones: the More button slides up a sheet with the secondary controls
+const toolsEl = document.querySelector<HTMLElement>(".tools")!;
+function setSheet(open: boolean) {
+  toolsEl.classList.toggle("open", open);
+  stage.classList.toggle("sheet-open", open);
+  $("#btn-more").setAttribute("aria-expanded", String(open));
+  if (open) { layersEl?.classList.remove("show"); legend.classList.remove("show"); }
+}
+$("#btn-more").addEventListener("click", () => setSheet(!toolsEl.classList.contains("open")));
+// a choice in the sheet closes it, so its result (a condition card, the parts list) can be seen
+toolsEl.addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest("button");
+  if (!b || !toolsEl.classList.contains("open") || b.id === "btn-more" || b.id === "btn-in" || b.id === "btn-out") return;
+  setSheet(false);
 });
+canvas.addEventListener("pointerdown", () => setSheet(false));
+// until the page says otherwise: phones and short screens open on Tap to identify
+setMode(innerWidth < 768 || innerHeight < 500 ? "tap" : "textbook");
 $("#btn-parts").addEventListener("click", () => { legend.classList.toggle("show"); layersEl?.classList.remove("show"); });
 $("#btn-in").addEventListener("click", () => zoomBy(1 / 1.45));
 $("#btn-out").addEventListener("click", () => zoomBy(1.45));
@@ -1712,14 +1788,20 @@ function applyTheme(t: string) {
 }
 addEventListener("message", (e) => {
   if (e.data && e.data.type === "anatomy:theme") applyTheme(e.data.theme);
+  if (e.data && e.data.type === "anatomy:mode" && (e.data.mode === "tap" || e.data.mode === "textbook")) setMode(e.data.mode);
   if (e.data && e.data.type === "anatomy:export") {
     const blank = !!e.data.blank;
+    // a sheet always carries its labels, also when they are switched off on screen (Tap to identify)
+    const tap = !labelsOn;
     try {
+      if (tap) { labelsOn = true; stage.classList.add("exporting"); stage.classList.remove("no-labels"); layoutLabels(); layoutLabels(); }
       const url = exportPng(blank);
       const base = data.title.replace(/[^\w\s-]+/g, "").trim().replace(/\s+/g, "-") || "anatomy";
       parent.postMessage({ type: "anatomy:exported", url, name: `${base}-${blank ? "worksheet" : "labeled"}.png` }, "*");
     } catch (err) {
       parent.postMessage({ type: "anatomy:exported", error: String((err as Error)?.message ?? err) }, "*");
+    } finally {
+      if (tap) { labelsOn = false; stage.classList.add("no-labels"); stage.classList.remove("exporting"); layoutLabels(); }
     }
   }
 });
@@ -1737,12 +1819,16 @@ function exportPng(blank: boolean): string {
   composer?.setPixelRatio(k); composer?.setSize(W, H);
   if (composer && aoOn) composer.render(0); else renderer.render(scene, camera);
   const c = document.createElement("canvas");
-  c.width = Math.round(W * k); c.height = Math.round(H * k);
+  // phones have numbered pins instead of side labels: list the names in a key under the model
+  const keyed = wide ? [] : labeled.filter((p) => present(p) && p.pin && !p.pin.classList.contains("off") && !p.pin.classList.contains("faint"));
+  const keyRow = 22, keyH = keyed.length ? Math.ceil(keyed.length / 2) * keyRow + 24 + (blank ? 34 : 0) : 0;
+  const sheetH = H + keyH;
+  c.width = Math.round(W * k); c.height = Math.round(sheetH * k);
   const g = c.getContext("2d")!;
   const bg = g.createRadialGradient(c.width * 0.5, c.height * 0.42, 0, c.width * 0.5, c.height * 0.42, Math.max(c.width, c.height) * 0.72);
   bg.addColorStop(0, "#2b2b30"); bg.addColorStop(0.52, "#17171a"); bg.addColorStop(1, "#060607");
   g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
-  g.drawImage(renderer.domElement, 0, 0, c.width, c.height);
+  g.drawImage(renderer.domElement, 0, 0, c.width, Math.round(H * k));
   renderer.setPixelRatio(pr0); renderer.setSize(W, H, false);
   composer?.setPixelRatio(pr0); composer?.setSize(W, H);
   g.scale(k, k);
@@ -1826,9 +1912,24 @@ function exportPng(blank: boolean): string {
     const text = cs.textTransform === "uppercase" ? (el.textContent ?? "").toUpperCase() : el.textContent ?? "";
     g.fillText(text, g.textAlign === "right" ? b.x + b.w : b.x, b.y);
   }
+  if (keyed.length) {
+    const rows = Math.ceil(keyed.length / 2), colW = (W - 36) / 2, font = getComputedStyle(document.body).fontFamily;
+    g.textBaseline = "middle"; g.textAlign = "left";
+    keyed.forEach((p, i) => {
+      const x = 18 + Math.floor(i / rows) * colW, y = H + 14 + (i % rows) * keyRow;
+      g.font = `700 11px ${font}`; g.fillStyle = "#f2a93b";
+      g.fillText(p.pin!.textContent ?? "", x, y);
+      if (blank) { g.strokeStyle = "rgba(255,255,255,.45)"; g.lineWidth = 1; g.beginPath(); g.moveTo(x + 24, y + 6); g.lineTo(x + colW - 12, y + 6); g.stroke(); return; }
+      g.fillStyle = "#f2f2f2";
+      // a long name shrinks to its column rather than losing its end
+      let px = 12; g.font = `500 ${px}px ${font}`;
+      while (px > 7 && g.measureText(p.name).width > colW - 34) g.font = `500 ${(px -= 0.5)}px ${font}`;
+      g.fillText(p.name, x + 24, y);
+    });
+  }
   if (blank) {
     g.fillStyle = "rgba(255,255,255,.55)"; g.font = `500 12px ${getComputedStyle(document.body).fontFamily}`; g.textAlign = "left"; g.textBaseline = "bottom";
-    g.fillText("Name: ______________________    Date: __________", 18, H - 16);
+    g.fillText("Name: ______________________    Date: __________", 18, sheetH - 16);
   }
   return c.toDataURL("image/png");
 }

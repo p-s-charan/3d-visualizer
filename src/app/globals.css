@@ -157,3 +157,42 @@ a{color:inherit}
   .viewer-head .spacer{display:none}
   .export .menu{right:auto;left:0}
 }
+/* view mode: Textbook overview or Tap to identify */
+.modes{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line);flex:none}
+.modes .quick-k{margin:0 6px 0 6px}
+.modes button{border:0;background:transparent;border-radius:7px;padding:7px 11px;font-size:13px;color:var(--muted);white-space:nowrap}
+.modes button[aria-pressed="true"]{background:var(--strong);color:var(--page)}
+.home > .modes{margin:0 0 18px}
+.modes.compact button{padding:6px 9px;font-size:12.5px}
+/* status and error text wraps instead of running off narrow screens */
+.status h2,.status p{overflow-wrap:anywhere}
+@media (max-width:767px),(max-height:500px){
+  /* phones: logo, search and theme on one row, title and actions tight, so the model gets the screen */
+  .bar{flex-wrap:nowrap;padding:6px 8px;gap:6px}
+  .search{order:0;flex:1 1 auto;min-width:0;height:42px}
+  .search input{min-width:0;text-overflow:ellipsis}
+  .search button[type="submit"]{padding:0 12px}
+  .brand{padding:4px 2px}
+  .brand span{display:none}
+  .viewer-wrap{padding:4px 6px 6px;gap:4px}
+  .viewer-head{flex-wrap:wrap;row-gap:4px;min-height:0}
+  .viewer-head > h1,.viewer-head > .crumbs{flex:1 1 100%;order:-2;font-size:15px}
+  .viewer-head > .badge,.viewer-head .spacer,.hide-sm{display:none}
+  .viewer-head .ghost.sm:not(.hide-sm),.viewer-head .export summary{height:36px;padding:0 9px;font-size:12.5px;display:inline-flex;align-items:center}
+  .viewer-head .export summary .wide-only{display:none}
+  .viewer-head{column-gap:6px}
+  .viewer-head .icon{width:36px;height:36px;margin-left:auto}
+  .crumbs button{max-width:40%;overflow:hidden;text-overflow:ellipsis}
+  .viewer{height:calc(100dvh - 128px);border-radius:12px}
+  .export .menu{right:auto;left:0;width:min(270px,calc(100vw - 24px))}
+}
+@media (max-height:500px) and (orientation:landscape){
+  .viewer-head{display:none}
+  .viewer{height:calc(100dvh - 62px)}
+}
+@media (max-width:767px){
+  /* the export menu hangs off the whole header row, so it never runs past the screen edge */
+  .viewer-head{position:relative}
+  .export{position:static}
+  .export .menu{left:4px;right:auto}
+}

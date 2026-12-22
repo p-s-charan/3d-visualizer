@@ -332,5 +332,67 @@ button{font:inherit;color:inherit}
   background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);cursor:pointer;transition:background .2s}
 .label .kids:hover{background:rgba(255,255,255,.18)}
 .label .kids[hidden]{display:none}
-.label .kids{margin-left:auto}
-.label[data-side="left"] .kids{margin-left:0;margin-right:auto}
+
+/* ---------- part card: kind of structure, key facts drawer, peel buttons */
+.info .info-more{display:flex;align-items:center;gap:6px;width:100%;justify-content:flex-start;min-height:36px;margin:8px 0 2px;padding:0 10px;
+  border:1px solid var(--ui-line);border-radius:8px;font:500 11px/1 var(--anatomy-mono);letter-spacing:.04em;color:var(--anatomy-text);background:transparent;cursor:pointer}
+.info .info-more svg{width:14px;height:14px;transition:transform .25s var(--anatomy-ease)}
+.info .info-more[aria-expanded="true"] svg{transform:rotate(180deg)}
+.info .info-more[hidden]{display:none}
+.info:not(.facts-open) .facts,.info:not(.facts-open) .pearl{display:none!important}
+.act[hidden]{display:none}
+.lay-peel{margin-bottom:6px}
+/* Tap to identify: the model on its own; the corner hint says what to do */
+.tap-mode .summary{opacity:0}
+@media (pointer:coarse){ .pin::after{content:"";position:absolute;inset:-10px;border-radius:50%} }
+
+/* ---------- phones and short screens: one slim row, the rest in a slide-up sheet */
+#btn-more{display:none}
+@media (max-width:767px),(max-height:500px){
+  #btn-more{display:inline-flex}
+  .draw{inset:40px 6px 60px}
+  .tools{left:8px;right:8px;bottom:8px;transform:none;padding:4px;border-radius:14px;gap:4px;max-height:calc(100% - 60px);overflow:auto}
+  .tools .row{flex-wrap:nowrap;justify-content:space-between;gap:2px}
+  .tools .row > *{order:2}
+  .tools .btn{min-height:44px;height:44px;min-width:44px;padding:0 6px;flex:1 1 0}
+  .tools .btn span{display:none}
+  .tools:not(.open) .dials,.tools:not(.open) .health,.tools:not(.open) .levels,.tools:not(.open) #btn-flow,
+  .tools:not(.open) #btn-parts,.tools:not(.open) #btn-in,.tools:not(.open) #btn-out,.tools:not(.open) #btn-showall{display:none!important}
+  .tools.open{padding:10px 8px 6px;border-radius:16px 16px 14px 14px}
+  .tools.open .row{flex-wrap:wrap;justify-content:center;gap:6px}
+  .tools.open .health,.tools.open .levels{order:0;flex:1 1 100%;margin:0}
+  .tools.open .health .btn,.tools.open .levels .btn{flex:1}
+  .tools.open .levels .btn span{display:inline}
+  .tools.open .dials{order:-1;flex-direction:column;gap:2px;padding:0 4px 4px}
+  .tools.open .dial span{font-size:10.5px;gap:4px}
+  .tools.open .row > .btn{flex:0 0 calc(20% - 6px)}
+  .info,.layers,.cond,.summary,.has-health .info,.has-health .cond,.has-health .layers,.has-health .summary{bottom:66px}
+  .info{max-height:calc(100% - 120px)}
+  .layers{max-height:calc(100% - 120px)}
+  .sheet-open .info,.sheet-open .layers,.sheet-open .cond,.sheet-open .summary,.sheet-open .legend{display:none}
+  .lay .eye{width:40px;height:40px}
+  .info .acts .btn{min-height:40px}
+}
+/* the kicker and title never run under the card's prev/next/close buttons */
+.info .k{padding-right:112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.info h2{overflow-wrap:anywhere}
+.sw-muscle-deep{background:#6e1f27}.sw-vessels{background:linear-gradient(90deg,#d8262e 0 50%,#2f5fd0 50%)}
+@media (max-width:767px),(max-height:500px){
+  .layers{left:8px;right:8px;width:auto}
+  .stage:not(.wide) .regions{top:68px}
+}
+/* phones: a short card at the bottom, so the model stays in view; Key facts opens the rest */
+@media (max-width:767px),(max-height:500px){
+  .info{padding:10px 12px}
+  .info:not(.facts-open) #info-desc{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .info .acts{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .info .acts::-webkit-scrollbar{display:none}
+  .info .acts .btn{flex:none}
+  .info.facts-open{max-height:min(60%,calc(100% - 120px))}
+}
+@media (max-height:500px) and (orientation:landscape){
+  .info,.wide .info,.wide .info.show,.layers{left:auto;right:8px;bottom:66px;width:min(46%,380px);transform:none;max-height:calc(100% - 78px)}
+  .info.facts-open{max-height:calc(100% - 78px)}
+}
+/* an export measures the labels right away, so they must not glide into place */
+.exporting .label,.exporting .pin,.exporting .leader,.exporting .tip{transition:none!important}

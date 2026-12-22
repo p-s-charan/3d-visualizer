@@ -43,6 +43,14 @@ function readRecent(): Entry[] {
   }
 }
 
+type ViewMode = "textbook" | "tap";
+/** Textbook overview on computers and tablets, Tap to identify on phones, unless the visitor picked one */
+function defaultMode(): ViewMode {
+  const saved = localStorage.getItem("anatomy:mode");
+  if (saved === "textbook" || saved === "tap") return saved;
+  return matchMedia("(max-width: 767px), (max-height: 500px)").matches ? "tap" : "textbook";
+}
+
 const crumbTitle = (q: string) =>
   q.replace(/\s+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase());
 
@@ -61,6 +69,11 @@ export default function Explorer() {
   const [state, setState] = useState<State>({ kind: "idle" });
   const [recent, setRecent] = useState<Entry[]>([]);
   const [theme, setTheme] = useState<Theme>("light");
+  const [mode, setModeState] = useState<ViewMode>("textbook");
+  const pickMode = (m: ViewMode) => {
+    setModeState(m);
+    try { localStorage.setItem("anatomy:mode", m); } catch {}
+  };
   const [immersive, setImmersive] = useState(false);
   const [now, setNow] = useState(0);
   const viewerRef = useRef<HTMLDivElement>(null);
@@ -72,7 +85,11 @@ export default function Explorer() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- browser-only state, read once after hydration
     setTheme(currentTheme());
+    setModeState(defaultMode());
   }, []);
+  useEffect(() => {
+    frameRef.current?.contentWindow?.postMessage({ type: "anatomy:mode", mode }, "*");
+  }, [mode]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     frameRef.current?.contentWindow?.postMessage({ type: "anatomy:theme", theme }, "*");
@@ -111,6 +128,9 @@ export default function Explorer() {
       if (e.source !== frameRef.current?.contentWindow) return;
       const d = e.data as { type?: string; query?: unknown };
       if (d?.type === "anatomy:detail" && typeof d.query === "string" && d.query.length < 120) runRef.current(d.query);
+      // the Labels button inside the figure switched the view mode: keep the toggle up here in step
+      const m = (e.data as { type?: string; mode?: unknown })?.mode;
+      if (d?.type === "anatomy:mode" && (m === "tap" || m === "textbook")) pickMode(m);
       // a study sheet the figure drew: save it (the sandboxed frame cannot download by itself)
       const x = e.data as { type?: string; url?: unknown; name?: unknown; error?: unknown };
       if (x?.type === "anatomy:exported") {
@@ -338,6 +358,7 @@ export default function Explorer() {
       <main className="main">
         {state.kind === "idle" && (
           <section className="home">
+            <ModeToggle mode={mode} onPick={pickMode} />
             <div className="quick" aria-label="Quick start">
               <span className="quick-k">Quick start</span>
               {QUICK_START.map((s) => (
@@ -423,9 +444,10 @@ export default function Explorer() {
               )}
               {state.cached && <span className="badge">cached</span>}
               <span className="spacer" />
+              <ModeToggle mode={mode} onPick={pickMode} compact />
               <details className="export" ref={exportMenu}>
                 <summary className="ghost sm" aria-busy={exporting}>
-                  {exporting ? "Exporting…" : "Export PNG"}
+                  {exporting ? "Exporting…" : <>Export<span className="wide-only">&nbsp;PNG</span></>}
                 </summary>
                 <div className="menu" role="menu">
                   <button type="button" role="menuitem" onClick={() => exportSheet(false)}>
@@ -453,7 +475,10 @@ export default function Explorer() {
                 ref={frameRef}
                 key={`${state.entry.id}-${state.entry.createdAt}`}
                 src={`/api/diagram/${state.entry.id}?v=${state.entry.createdAt}&theme=${state.theme}`}
-                onLoad={(e) => e.currentTarget.contentWindow?.postMessage({ type: "anatomy:theme", theme }, "*")}
+                onLoad={(e) => {
+                  e.currentTarget.contentWindow?.postMessage({ type: "anatomy:theme", theme }, "*");
+                  e.currentTarget.contentWindow?.postMessage({ type: "anatomy:mode", mode }, "*");
+                }}
                 title={`${state.entry.title}, interactive cutaway`}
                 sandbox="allow-scripts"
                 allow="fullscreen"
@@ -542,5 +567,20 @@ function Drafting() {
       </g>
       <path d="M40 40 C 70 20, 130 20, 160 44" className="d-flow" />
     </svg>
+  );
+}
+
+/** Textbook overview (every label at once) or Tap to identify (a clean model, tap for names) */
+function ModeToggle({ mode, onPick, compact = false }: { mode: ViewMode; onPick: (m: ViewMode) => void; compact?: boolean }) {
+  return (
+    <div className={`modes ${compact ? "compact" : ""}`} role="group" aria-label="How to show labels">
+      {!compact && <span className="quick-k">View</span>}
+      <button type="button" aria-pressed={mode === "textbook"} onClick={() => onPick("textbook")} title="Every label and leader line at once">
+        Textbook{compact ? "" : " overview"}
+      </button>
+      <button type="button" aria-pressed={mode === "tap"} onClick={() => onPick("tap")} title="A clean model: tap any part to see its name">
+        Tap{compact ? "" : " to identify"}
+      </button>
+    </div>
   );
 }
