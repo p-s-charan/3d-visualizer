@@ -97,6 +97,7 @@ if (window.top === window) { const m = document.createElement("meta"); m.name = 
       <button class="btn" id="info-close" type="button" aria-label="Close">${icon('<path d="M6 6l12 12M18 6L6 18"/>')}</button>
     </div>
   </section>
+  <button class="parts-tab" id="parts-tab" type="button" aria-expanded="false" aria-controls="legend" title="List every part">${icon('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>')}<span>Parts</span></button>
   <nav class="legend" id="legend" aria-label="Parts"></nav>
   <div class="layers" id="layers" role="group" aria-label="Tissue layers"></div>
   <div class="tools" role="toolbar" aria-label="Figure controls">
@@ -119,7 +120,6 @@ if (window.top === window) { const m = document.createElement("meta"); m.name = 
       <button class="btn" type="button" data-level="basic" aria-pressed="true" title="Core landmarks only">Basic</button>
       <button class="btn" type="button" data-level="advanced" aria-pressed="false" title="Every labelled part, small branches too">Detailed</button>
     </div>
-    <button class="btn" id="btn-parts" type="button" aria-label="Parts list">${icon('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>')}<span class="ph">Parts</span></button>
     <button class="btn" id="btn-out" type="button" aria-label="Zoom out">${icon('<path d="M5 12h14"/>')}</button>
     <button class="btn" id="btn-in" type="button" aria-label="Zoom in">${icon('<path d="M12 5v14M5 12h14"/>')}</button>
     <button class="btn" id="btn-more" type="button" aria-expanded="false" aria-label="More controls">${icon('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>')}<span>More</span></button>
