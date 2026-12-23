@@ -606,7 +606,7 @@ const labeled = [...parts, ...marks];
 const hasLevels = labeled.some((p) => p.level === "basic") && labeled.some((p) => p.level === "advanced");
 const home = { target: view.center.clone(), pos: new THREE.Vector3() };
 let wide = false;
-const labelW = () => clamp(stage.clientWidth * 0.185, 130, 240);
+const labelW = () => phoneMq.matches ? clamp(stage.clientWidth * 0.25, 82, 140) : clamp(stage.clientWidth * 0.185, 130, 240);
 function homeDistance(radius = view.radius) {
   const W = stage.clientWidth, H = stage.clientHeight;
   const usableW = wide ? W - 2 * (labelW() + 40) : W - 24;
@@ -649,7 +649,9 @@ function computePhoneHome(dir: THREE.Vector3) {
   const mx = mid(0), my = mid(1);
   const tanV = Math.tan((camera.fov * Math.PI) / 360);
   const free = Math.max(H * 0.5, H - coverTop() - coverDock() - 16);
-  const tv = tanV * (free / H), th = tanV * ((W - 20) / H);
+  // the labelled diagram keeps a column of names on each side of the model
+  const names = labelsOn ? 2 * labelW() + (onSide() ? 180 : 26) : 20;
+  const tv = tanV * (free / H), th = tanV * ((W - names) / H);
   let d = 0;
   for (const [x, y, z] of pts) d = Math.max(d, z + Math.abs(x - mx) / th, z + Math.abs(y - my) / tv);
   home.target.addScaledVector(right, mx).addScaledVector(up, my);
@@ -870,7 +872,12 @@ function layoutLabels() {
   overlay.setAttribute("viewBox", `0 0 ${W} ${H}`);
   labeled.forEach(project);
   updateFades();
-  const showLabels = wide && labelsOn;
+  // phones: names while looking at the whole model; numbered pins once a card is up or on an exported sheet (it has its own key)
+  const phone = phoneMq.matches;
+  const phoneNames = phone && labelsOn && !selected && !stage.classList.contains("exporting");
+  stage.classList.toggle("names", phoneNames);
+  const showLabels = (wide && labelsOn) || phoneNames;
+  const inView = (p: PartRT) => !phone || (p.screen.x > 4 && p.screen.x < W - 4 && p.screen.y > coverTop() && p.screen.y < H - coverDock() + 8);
   const lw = labelW();
   if (showLabels) {
     // left/right by where the point is on screen, so lines never cross the model
@@ -882,16 +889,19 @@ function layoutLabels() {
       if (p.side !== want && Math.abs(p.screen.x - W / 2) > 20) p.side = want;
       else if (p.side !== want && !p.label!.dataset.side) p.side = want;
     });
-    const top = 54, bottom = H - 136;
+    const onScreen = (p: PartRT) => present(p) && (!phone || (!p.screen.behind && inView(p)));
+    // phones: clear of the round buttons in the top corners, and of the bar at the bottom (or the left, held sideways)
+    const top = phone ? cover.top + (cover.full ? 74 : 20) : 54, bottom = phone ? H - coverDock() - 18 : H - 136;
+    const padL = phone ? (onSide() ? 74 : 5) : 18, padR = phone ? 5 : 18, arm = phone ? 5 : 14;
     // many labels (textbook landmarks): switch to compact one-line labels when a column would overflow
-    const per = labeled.filter(present).length / 2;
+    const per = labeled.filter(onScreen).length / 2;
     stage.classList.toggle("dense", per * 30 > bottom - top);
-    for (const p of labeled) if (!present(p)) {
+    for (const p of labeled) if (!onScreen(p)) {
       p.label!.classList.add("off"); p.pin!.classList.add("off");
       p.leader!.setAttribute("d", ""); p.tip!.setAttribute("r", "0");
     }
     for (const side of ["left", "right"] as const) {
-      const col = labeled.filter((p) => p.side === side && present(p)).sort((a, b) => a.screen.y - b.screen.y);
+      const col = labeled.filter((p) => p.side === side && onScreen(p)).sort((a, b) => a.screen.y - b.screen.y);
       // spacing from each label's real height (long names wrap to two lines)
       const dense = stage.classList.contains("dense");
       const hs = col.map((p) => Math.max(dense ? 16 : 30, p.label!.offsetHeight || 30));
@@ -907,14 +917,14 @@ function layoutLabels() {
       col.forEach((p, i) => {
         const L = p.label!;
         const y = ys[i];
-        const x = side === "left" ? 18 : W - 18 - lw;
+        const x = side === "left" ? padL : W - padR - lw;
         L.dataset.side = side;
         L.style.transform = `translate(${x}px, ${y}px) translateY(-50%)`;
         L.style.width = lw + "px";
         L.classList.remove("off");
         L.classList.toggle("dim", p.occluded);
-        const edge = side === "left" ? 18 + Math.min(lw, L.offsetWidth || lw) + 4 : W - 18 - Math.min(lw, L.offsetWidth || lw) - 4;
-        const elbow = side === "left" ? edge + 14 : edge - 14;
+        const edge = side === "left" ? padL + Math.min(lw, L.offsetWidth || lw) + 4 : W - padR - Math.min(lw, L.offsetWidth || lw) - 4;
+        const elbow = side === "left" ? edge + arm : edge - arm;
         const ax = p.screen.x, ay = p.screen.y;
         p.leader!.setAttribute("d", `M${ax.toFixed(1)},${ay.toFixed(1)} L${elbow.toFixed(1)},${y.toFixed(1)} L${edge.toFixed(1)},${y.toFixed(1)}`);
         p.leader!.classList.toggle("dim", p.occluded);
@@ -930,8 +940,6 @@ function layoutLabels() {
     // apart so every number stays readable and tappable; a short line ties a
     // moved pin back to its point.
     // phones: a part that is off the screen has no pin, so none pile up along the edges
-    const phone = phoneMq.matches;
-    const inView = (p: PartRT) => !phone || (p.screen.x > 4 && p.screen.x < W - 4 && p.screen.y > coverTop() && p.screen.y < H - coverDock() + 8);
     const shown = labeled.filter((p) => labelsOn && !p.screen.behind && present(p) && inView(p));
     const pos = new Map(shown.map((p) => [p, { x: p.screen.x, y: p.screen.y }]));
     const MIN = 31; // pin 24px + its 3px tap margin on each side
@@ -1792,6 +1800,8 @@ function setMode(m: "textbook" | "tap", tell = false) {
   b.title = labelsOn ? "Textbook overview (tap for Tap to identify)" : "Tap to identify (tap for Textbook overview)";
   b.querySelector("span")!.textContent = labelsOn ? "Labels" : "Tap mode";
   if (phoneMq.matches) b.querySelector("span")!.textContent = "Labels";
+  // the names need room beside the model on a phone, the bare model takes the whole screen
+  if (phoneMq.matches && stage.classList.contains("ready")) rehome();
   if (tell) parent.postMessage({ type: "anatomy:mode", mode: m }, "*");
 }
 $("#btn-labels").addEventListener("click", () => setMode(labelsOn ? "tap" : "textbook", true));
@@ -1912,7 +1922,8 @@ addEventListener("message", (e) => {
     const tap = !labelsOn;
     try {
       stage.classList.add("exporting");
-      if (tap) { labelsOn = true; stage.classList.remove("no-labels"); layoutLabels(); layoutLabels(); }
+      if (tap) { labelsOn = true; stage.classList.remove("no-labels"); }
+      if (tap || phoneMq.matches) { layoutLabels(); layoutLabels(); }
       const url = exportPng(blank);
       const base = data.title.replace(/[^\w\s-]+/g, "").trim().replace(/\s+/g, "-") || "anatomy";
       parent.postMessage({ type: "anatomy:exported", url, name: `${base}-${blank ? "worksheet" : "labeled"}.png` }, "*");

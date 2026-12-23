@@ -162,10 +162,35 @@ a{color:inherit}
 .modes .quick-k{margin:0 6px 0 6px}
 .modes button{border:0;background:transparent;border-radius:7px;padding:7px 11px;font-size:13px;color:var(--muted);white-space:nowrap}
 .modes button[aria-pressed="true"]{background:var(--strong);color:var(--page)}
-.home > .modes{margin:0 0 18px}
 .modes.compact button{padding:6px 9px;font-size:12.5px}
 /* status and error text wraps instead of running off narrow screens */
 .status h2,.status p{overflow-wrap:anywhere}
+/* the step between picking a model and opening it */
+.choice{width:100%;max-width:760px;margin:auto;padding:32px 20px 48px}
+.choice-back{display:inline-flex;align-items:center;gap:4px;min-height:44px;margin:0 0 12px -8px;padding:0 12px 0 6px;border:0;border-radius:10px;background:none;color:var(--text);font-size:14px}
+.choice-back:hover{color:var(--strong)}
+.choice-back svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.choice-t{margin:0 0 4px;font-size:15px;color:var(--text);overflow-wrap:anywhere}
+.choice h1{margin:0 0 22px;font-size:clamp(26px,4vw,34px);line-height:1.12;letter-spacing:-.025em;font-weight:600;color:var(--strong)}
+.choice-cards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.choice-cards button{position:relative;display:flex;flex-direction:column;padding:0;overflow:hidden;border:0;border-radius:18px;background:var(--card);box-shadow:var(--lift);text-align:left;transition:transform .2s var(--ease)}
+.choice-cards button:hover{transform:translateY(-2px)}
+.choice-cards button:active{transform:scale(.985)}
+.choice-cards .tx{padding:14px 18px 18px}
+.choice-cards b{display:block;font-size:16px;font-weight:600;letter-spacing:-.01em;color:var(--strong)}
+.choice-cards .tx span{display:block;margin-top:4px;font-size:14px;line-height:1.4}
+.choice-cards em{position:absolute;top:10px;right:10px;padding:5px 9px;border-radius:99px;background:var(--strong);color:var(--page);font:500 11px/1 var(--sans)}
+.choice-art{display:block;width:100%;height:auto;background:var(--shade-1)}
+.a-side{fill:var(--shade-2);stroke:var(--mid);stroke-width:1.2;stroke-linejoin:round}
+.a-top{fill:var(--top);stroke:var(--mid);stroke-width:1.2;stroke-linejoin:round}
+.a-top.hot{fill:#e5484d;fill-opacity:.8}
+.a-edge,.a-lead,.a-word,.a-ring{fill:none;stroke:var(--mid);stroke-width:1.2;stroke-linecap:round}
+.a-word{stroke:var(--strong);stroke-width:4;opacity:.75}
+.a-dot,.a-tap{fill:var(--strong)}
+.a-tap{fill:#fff}
+.a-ring{stroke:#fff}
+.a-card{fill:var(--card);stroke:var(--mid);stroke-width:1}
+.choice-n{margin:16px 0 0;font-size:13.5px;line-height:1.45;color:var(--text)}
 .phone-head,.phone-only{display:none}
 @media (max-width:767px),(max-height:500px){
   .phone-only{display:block}
@@ -186,9 +211,6 @@ a{color:inherit}
   .pill{min-height:62px;padding:0 16px;border-radius:18px;font-size:15px;line-height:1.2;text-align:left;justify-content:space-between}
   .pill .dot{flex:none}
   .pill:last-child:nth-child(even){grid-column:1/-1}
-  .home > .modes{order:0;display:flex;margin:0;padding:4px;border-radius:16px}
-  .home > .modes .quick-k{display:none}
-  .home > .modes button{flex:1;min-height:42px;border-radius:12px;font-size:14px}
   .home h2{margin:26px 0 10px;order:1;font:600 15px/1.2 var(--sans);letter-spacing:-.01em;text-transform:none;color:var(--strong)}
   .home h2 ~ *{order:1}
   .chips{flex-wrap:nowrap;overflow-x:auto;margin:0 -16px;padding:4px 16px 10px;scrollbar-width:none}
@@ -199,6 +221,11 @@ a{color:inherit}
   .card .t,.card .m{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .card .m{font-family:var(--sans);font-size:12.5px}
   .recent .x{top:50%;right:4px;width:44px;height:44px;margin-top:-22px}
+
+  .choice{margin:0 auto;padding:4px 16px 32px}
+  .choice-back{margin-bottom:2px}
+  .choice h1{margin-bottom:18px;font-size:27px}
+  .choice-cards{gap:12px}
 
   /* a model is open: it fills the screen */
   .viewing .bar,.viewing .viewer-head{display:none}
@@ -218,7 +245,10 @@ a{color:inherit}
   .round svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
   .round:first-child svg{margin-left:-2px}
   .exit{top:calc(8px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));font-size:22px;line-height:1}
-  .immersive .phone-head{display:none}
+  /* full screen: just a way back and a way out, over the bare model */
+  .immersive .phone-head{z-index:60;background:none}
+  .immersive .phone-head h1{visibility:hidden}
+  .immersive .phone-head .more,.immersive .exit{display:none}
   .phone-veil{position:fixed;inset:0;border:0;background:#0006}
   .phone-menu{position:absolute;top:calc(100% - 10px);right:12px;width:min(290px,calc(100vw - 24px));padding:8px;border-radius:22px;background:#1d1d21f2;color:#f2f2f4;
     box-shadow:0 0 0 1px #ffffff14,0 18px 50px #000b;backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
@@ -228,4 +258,24 @@ a{color:inherit}
   .phone-menu .modes .quick-k{display:none}
   .phone-menu .modes button{flex:1;min-height:42px;padding:0 4px;border-radius:12px;font-size:12.5px;color:#a9a9b0}
   .phone-menu .modes button[aria-pressed="true"]{background:#fff;color:#111}
+}
+/* phones held upright: the two view choices stack, picture on the left */
+@media (max-width:599px){
+  .choice-cards{grid-template-columns:1fr}
+  .choice-cards button{flex-direction:row;align-items:stretch;min-height:132px}
+  .choice-art{flex:0 0 42%;width:42%;height:auto}
+  .choice-cards .tx{flex:1;align-self:center;padding:14px 16px}
+  .choice-cards em{top:8px;left:8px;right:auto}
+}
+/* phones on their side: both choices in view without scrolling */
+@media (max-height:500px) and (min-width:600px){
+  .choice{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:6px;max-width:820px;padding-bottom:16px}
+  .choice-t,.choice-back{margin:0}
+  .choice h1{grid-column:1/-1;margin:0 0 10px;font-size:22px}
+  .choice-cards,.choice-n{grid-column:1/-1}
+  .choice-cards button{flex-direction:row;align-items:center}
+  .choice-art{flex:none;width:40%;align-self:stretch}
+  .choice-cards .tx{padding:12px 14px}
+  .choice-cards em{top:8px;left:8px;right:auto}
+  .choice-n{margin-top:10px}
 }
