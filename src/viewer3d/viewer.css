@@ -115,20 +115,55 @@ button{font:inherit;color:inherit}
 .sw-skin{background:#e8b89a}.sw-muscle{background:#a8323a}.sw-ligament{background:#e9e4da;border:1px solid #bbb}.sw-artery{background:#d8262e}
 .sw-vein{background:#2f5fd0}.sw-nerve{background:#f2c230}.sw-organ{background:#c97a6c}.sw-bone{background:#e9dcbf;border:1px solid #c9b994}
 .lay-all{width:100%;margin-top:6px;border:1px solid var(--ui-line)}
-.legend button.peeled{opacity:.45;text-decoration:line-through}
 .info .nav .btn{min-width:34px;height:34px;padding:0}
 .summary{position:absolute;left:16px;bottom:124px;max-width:min(420px,calc(100vw - 32px));font-size:12px;color:var(--anatomy-muted);pointer-events:none;transition:opacity .3s}
 .wide .summary{display:none}
 .has-sel-ui .summary{opacity:0}
 
-.legend{position:absolute;left:0;right:0;bottom:0;max-height:52vh;overflow:auto;padding:14px 14px calc(124px + env(safe-area-inset-bottom));
+/* the Parts button on the side, and the list it opens */
+.parts-tab{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:5;display:flex;flex-direction:column;align-items:center;gap:8px;width:36px;padding:12px 0;
+  border:0;border-radius:12px 0 0 12px;background:var(--ui-bg);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 0 0 1px var(--ui-line),var(--anatomy-lift);
+  color:var(--anatomy-strong);cursor:pointer}
+.parts-tab span{writing-mode:vertical-rl;font:600 12px/1 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:.03em}
+.parts-tab svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.parts-tab:hover{background:color-mix(in oklab,var(--anatomy-mid) 45%,var(--anatomy-card))}
+.parts-tab:focus-visible,.legend button:focus-visible{outline:2px solid var(--anatomy-lit);outline-offset:-2px}
+.parts-tab::after{content:"";position:absolute;inset:-6px 0 -6px -10px}
+.parts-open .parts-tab,.sheet-open .parts-tab{display:none}
+.legend{position:absolute;right:16px;top:44px;bottom:124px;width:280px;display:flex;flex-direction:column;padding:12px;border-radius:12px;
   background:var(--ui-bg);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:var(--anatomy-lift);
-  transform:translateY(100%);transition:transform .4s var(--anatomy-ease);border-radius:14px 14px 0 0}
-.legend.show{transform:none}
-.legend ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px}
-.legend button{width:100%;min-height:40px;border:0;border-radius:8px;background:transparent;text-align:left;padding:6px 8px;display:flex;gap:8px;align-items:center;cursor:pointer}
-.legend button .n{font:10px/1 var(--anatomy-mono);color:var(--anatomy-muted);min-width:16px}
-.legend button.on{background:color-mix(in oklab,var(--anatomy-mid) 22%,transparent);color:var(--anatomy-strong)}
+  transform:translateX(calc(100% + 24px));visibility:hidden;transition:transform .35s var(--anatomy-ease),visibility 0s .35s}
+.legend.show{transform:none;visibility:visible;transition:transform .35s var(--anatomy-ease)}
+.parts-head{flex:none;display:flex;align-items:center;justify-content:space-between;margin:0 0 8px 4px}
+.parts-head b{font-size:15px;font-weight:600;color:var(--anatomy-strong)}
+.parts-head .c{margin-left:4px;font-weight:500;color:var(--anatomy-muted);font-variant-numeric:tabular-nums}
+.parts-head .btn{min-width:34px;width:34px;height:34px;padding:0}
+.parts-levels{flex:none;display:flex;gap:3px;margin-bottom:8px;padding:3px;border-radius:10px;background:#ffffff0f}
+.parts-levels button{flex:1;height:34px;border:0;border-radius:8px;background:transparent;color:var(--anatomy-text);font-size:12.5px;font-weight:600;cursor:pointer}
+.parts-levels button[aria-pressed="true"]{background:#ffffff2b;color:#fff}
+.legend ol{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;list-style:none;margin:0;padding:0}
+.legend ol button{width:100%;min-height:40px;border:0;border-radius:8px;background:transparent;text-align:left;padding:6px 8px;display:flex;gap:10px;align-items:center;cursor:pointer;color:var(--anatomy-text)}
+.legend ol button:hover{background:#ffffff12}
+.legend ol button .n{flex:none;min-width:24px;padding:4px 3px 3px;border-radius:4px;text-align:center;font:600 10px/1 var(--anatomy-mono);background:var(--cat);color:#111}
+.legend ol button.mark{min-height:34px;padding-left:28px;font-size:12px}
+.legend ol button.mark .n{background:transparent;color:var(--cat);box-shadow:inset 0 0 0 1px var(--cat)}
+.legend ol button.on{background:#ffffff26;color:#fff;font-weight:600}
+.legend ol button.peeled{opacity:.5}
+/* wide screens: the list docks beside the model, so what is centred on the model moves over with it */
+.wide.parts-open{--panel:296px}
+.wide.parts-open .cond{left:calc(50% - var(--panel) / 2);width:min(520px,calc(100vw - var(--panel) - 48px))}
+.wide.parts-open .regions{left:calc(50% - var(--panel) / 2);max-width:calc(100% - var(--panel) - 48px)}
+/* the part's card shares the column with the list, so it never covers the part it describes */
+.wide.parts-open{--card:calc((100% - 168px) * .52)}
+.wide.parts-open .info{left:auto;right:16px;bottom:124px;width:280px;height:var(--card);max-height:none;transform:translateY(12px)}
+.wide.parts-open .info.show{transform:none}
+.wide.parts-open .info .facts{grid-template-columns:1fr;gap:1px}
+.wide.parts-open .info .facts dd{margin-bottom:5px}
+.wide.parts-open.has-sel-ui .legend{bottom:calc(132px + var(--card))}
+@media (min-width:1180px){
+  .wide.parts-open .cond{width:min(520px,calc(100vw - var(--panel) - 2 * var(--label-w)))}
+  .wide.parts-open .regions{max-width:calc(100% - var(--panel) - 2 * var(--label-w) - 60px)}
+}
 
 @media (max-width:699px){
   .draw{inset:40px 6px 70px}
@@ -162,7 +197,8 @@ button{font:inherit;color:inherit}
 /* pins set their own z-index for depth; keep them under the cards and sheets */
 .labels{isolation:isolate;z-index:1}
 .overlay{z-index:1}
-.info,.legend,.tools,.corner,.summary{z-index:5}
+.info,.tools,.corner,.summary{z-index:5}
+.legend{z-index:6}
 
 
 /* ---------- atlas studio look: dark backdrop, bright tissue, clear white labels */
@@ -253,9 +289,10 @@ button{font:inherit;color:inherit}
 .studio .overlay .leader.on{stroke:#fff;stroke-width:1.3;--o:1}
 /* colour: red oxygenated / arteries, blue deoxygenated / veins, amber valves and muscle, neutral walls */
 .label,.pin,.overlay .tip{--cat:#c9c2b8}
-[data-cat="artery"]{--cat:#ef4b53}
-[data-cat="vein"]{--cat:#4c86ff}
-[data-cat="valve_muscle"]{--cat:#f2a93b}
+.legend [data-cat]{--cat:#c9c2b8}
+[data-cat="artery"],.legend [data-cat="artery"]{--cat:#ef4b53}
+[data-cat="vein"],.legend [data-cat="vein"]{--cat:#4c86ff}
+[data-cat="valve_muscle"],.legend [data-cat="valve_muscle"]{--cat:#f2a93b}
 [data-cat="chamber"]{--cat:#c9c2b8}
 .studio .overlay .tip,.overlay .tip{fill:var(--cat);stroke:#000a;stroke-width:.8}
 .overlay .tip.on{fill:var(--cat);stroke:#fff;stroke-width:1.4}
@@ -379,7 +416,7 @@ button{font:inherit;color:inherit}
   .tools .btn[hidden]{display:none}
   #btn-more{display:inline-flex}
   .tools .row > *{order:9}
-  .tools .row > #btn-layers{order:1}.tools .row > #btn-cut{order:2}.tools .row > #btn-labels{order:3}.tools .row > #btn-parts{order:4}.tools .row > #btn-more{order:5}
+  .tools .row > #btn-layers{order:1}.tools .row > #btn-cut{order:2}.tools .row > #btn-labels{order:3}.tools .row > #btn-more{order:5}
   #btn-in,#btn-out{display:none!important}
   .tools:not(.open) .dials,.tools:not(.open) .health,.tools:not(.open) .levels,.tools:not(.open) .regions,.tools:not(.open) .sheet-credit,.tools:not(.open) #btn-spin,
   .tools:not(.open) #btn-flow,.tools:not(.open) #btn-fit,.tools:not(.open) #btn-showall{display:none!important}
@@ -399,9 +436,9 @@ button{font:inherit;color:inherit}
   .sheet-open .info,.sheet-open .layers,.sheet-open .cond,.sheet-open .legend,.sheet-open .tap-hint{display:none!important}
   .sheet-head{display:flex;align-items:center;justify-content:space-between;margin:0 0 6px}
   .sheet-head b{font-size:17px;font-weight:650;color:#fff;letter-spacing:-.01em}
-  .legend .sheet-head .btn,.sheet-head .btn,.info .nav .btn{position:relative;display:grid;place-items:center;width:36px;min-width:36px;height:36px;min-height:0;padding:0;border-radius:50%;background:#ffffff12;color:#d6d6da}
-  .sheet-head .btn::after,.info .nav .btn::after{content:"";position:absolute;inset:-4px}
-  .sheet-head .btn svg,.info .nav .btn svg{width:16px;height:16px}
+  .parts-head .btn,.sheet-head .btn,.info .nav .btn{position:relative;display:grid;place-items:center;width:36px;min-width:36px;height:36px;min-height:0;padding:0;border-radius:50%;background:#ffffff12;color:#d6d6da}
+  .parts-head .btn::after,.sheet-head .btn::after,.info .nav .btn::after{content:"";position:absolute;inset:-4px}
+  .parts-head .btn svg,.sheet-head .btn svg,.info .nav .btn svg{width:16px;height:16px}
 
   /* --- part card */
   .info,.has-health .info{display:flex;flex-direction:column;max-height:min(50%,340px);transform:translateY(calc(100% + 24px));opacity:1;transition:transform .42s var(--anatomy-ease)}
@@ -448,12 +485,21 @@ button{font:inherit;color:inherit}
   .lay-peel,.lay-peel:hover{margin-right:8px;background:#fff;color:#111}
 
   /* --- parts list */
-  .legend{max-height:min(60%,480px);transform:translateY(calc(100% + 24px));visibility:hidden;transition:transform .38s var(--anatomy-ease),visibility 0s .38s}
-  .legend.show{transform:none;visibility:visible;transition:transform .42s var(--anatomy-ease)}
-  .legend ol{grid-template-columns:1fr;gap:0}
+  .legend{top:auto;height:min(62%,520px);transform:translateY(calc(100% + 24px));transition:transform .38s var(--anatomy-ease),visibility 0s .38s}
+  .legend.show{transition:transform .42s var(--anatomy-ease)}
+  .legend,.legend ol{scrollbar-width:none}
+  .legend ol::-webkit-scrollbar{display:none}
+  .parts-head{margin:0 0 10px}
+  .parts-head b{font-size:17px;font-weight:650;letter-spacing:-.01em;color:#fff}
+  .parts-levels{border-radius:15px;margin-bottom:6px}
+  .parts-levels button{height:40px;border-radius:12px;font:600 13.5px/1 var(--ui)}
   .legend li + li{border-top:1px solid var(--hair)}
-  .legend ol button{min-height:46px;padding:4px 2px;gap:12px;border-radius:0;font:500 14.5px/1.25 var(--ui);color:#ededf0}
-  .legend ol button .n{font:500 12px/1 var(--ui);color:#85858d;min-width:20px;font-variant-numeric:tabular-nums}
+  .legend ol button{min-height:48px;padding:4px 6px;gap:12px;border-radius:10px;font:500 14.5px/1.25 var(--ui);color:#ededf0}
+  .legend ol button .n{font:600 11px/1 var(--ui);min-width:26px;padding:4px 3px;font-variant-numeric:tabular-nums}
+  .legend ol button.mark{min-height:44px;padding-left:34px;font-size:13.5px;color:#c4c4ca}
+  .parts-open .info,.parts-open .cond{visibility:hidden}
+  .parts-tab{top:auto;bottom:var(--tab-b,100px);right:var(--tab-r,0px);transform:none;padding:11px 0;border-radius:16px 0 0 16px;color:#ededf0;
+    background:var(--sheet);box-shadow:0 0 0 1px var(--hair),0 8px 24px #0007;transition:bottom .3s var(--anatomy-ease)}
 
   /* --- the More sheet */
   .tools.open,.has-health .tools.open{display:flex;flex-direction:column;gap:12px;transform:none;max-height:calc(100% - 24px - var(--safe-t,0px) - var(--safe-b,0px))}
@@ -464,7 +510,7 @@ button{font:inherit;color:inherit}
   .tools.open .levels .btn[aria-pressed="true"],.tools.open .health .btn[data-health="ok"][aria-pressed="true"]{background:#ffffff2b;color:#fff}
   .tools.open .row > .btn{order:3;flex:1 1 calc(25% - 8px);height:58px;gap:6px;background:#ffffff0f;color:#e3e3e7}
   .tools.open .row > .btn[aria-pressed="true"]{background:#ffffff2b}
-  .tools.open .row > #btn-layers,.tools.open .row > #btn-cut,.tools.open .row > #btn-labels,.tools.open .row > #btn-parts,.tools.open .row > #btn-more{display:none}
+  .tools.open .row > #btn-layers,.tools.open .row > #btn-cut,.tools.open .row > #btn-labels,.tools.open .row > #btn-more{display:none}
   .tools.open .dials{flex-direction:column;gap:0;padding:0 2px}
   .tools.open .dial{flex:none;height:44px;font:500 13px/1 var(--ui);letter-spacing:0;color:#c4c4ca}
   .tools.open .dial span{font-size:13px;gap:8px;width:62px}
@@ -502,6 +548,9 @@ button{font:inherit;color:inherit}
 @keyframes tap-hint{0%{opacity:0}10%,75%{opacity:1}100%{opacity:0}}
 /* phones on their side: cards and lists sit on the right, the model keeps the left */
 @media (max-height:500px) and (orientation:landscape){
+  .legend{height:auto;top:calc(8px + var(--safe-t,0px))}
+  .parts-open .labels,.parts-open .overlay{opacity:0}
+  .parts-tab{bottom:50%;transform:translateY(50%);transition:none}
   .info,.layers,.legend,.cond,.has-health .info,.has-health .layers,.has-health .cond,.wide .info,.wide .cond,.info.facts-open,.has-health .info.facts-open{left:auto;right:8px;width:min(44%,360px);
     max-height:calc(100% - 16px - var(--safe-t,0px) - var(--safe-b,0px))}
   .tools.open,.has-health .tools.open{left:auto;right:8px;width:min(48%,380px);transform:none;max-height:calc(100% - 16px - var(--safe-t,0px) - var(--safe-b,0px))}

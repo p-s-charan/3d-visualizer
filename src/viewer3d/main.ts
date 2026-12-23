@@ -609,7 +609,7 @@ let wide = false;
 const labelW = () => phoneMq.matches ? clamp(stage.clientWidth * 0.25, 82, 140) : clamp(stage.clientWidth * 0.185, 130, 240);
 function homeDistance(radius = view.radius) {
   const W = stage.clientWidth, H = stage.clientHeight;
-  const usableW = wide ? W - 2 * (labelW() + 40) : W - 24;
+  const usableW = wide ? W - panelW() - (roomForNames() ? 2 * (labelW() + 40) + (partsOpen() ? 0 : 30) : 40) : W - 24;
   const usableH = H - (W < 700 ? 170 : 180);
   const vfov = (camera.fov * Math.PI) / 180;
   const hfov = 2 * Math.atan(Math.tan(vfov / 2) * (usableW / H));
@@ -660,14 +660,17 @@ function computePhoneHome(dir: THREE.Vector3) {
 /** Slides the picture so the model sits in the middle of what the header, bar and cards leave free. */
 const slide = { x: 0, y: 0, tx: 0, ty: 0 };
 function aimSlide() {
-  slide.tx = slide.ty = 0;
+  slide.tx = panelW() / 2; slide.ty = 0;
   if (!phoneMq.matches) return;
   const H = stage.clientHeight;
-  const open = document.querySelector<HTMLElement>(".tools.open") ?? document.querySelector<HTMLElement>(".info.show, .cond.show, .layers.show, .legend.show");
+  const open = document.querySelector<HTMLElement>(".tools.open, .legend.show") ?? document.querySelector<HTMLElement>(".info.show, .cond.show, .layers.show");
   const side = !!open && onSide();
   const low = open && !side ? open.offsetHeight + cover.bottom + 8 : coverDock();
   slide.ty = Math.min(H * 0.27, (low - coverTop()) / 2);
   if (open && side) slide.tx = open.offsetWidth / 2;
+  // the Parts button rides just above the bar or the open card (held sideways: beside the card)
+  partsTab.style.setProperty("--tab-b", `${Math.round(low) + 14}px`);
+  partsTab.style.setProperty("--tab-r", `${side ? open.offsetWidth + 8 : 0}px`);
 }
 function applySlide(dt: number) {
   const k = 1 - Math.exp(-dt * 9);
@@ -683,8 +686,6 @@ function applySlide(dt: number) {
 function buildChrome() {
   labelsEl.textContent = "";
   overlay.textContent = "";
-  legend.textContent = "";
-  const ol = document.createElement("ol");
   for (const p of labeled) {
     const leader = document.createElementNS(NS, "path");
     leader.setAttribute("class", "leader");
@@ -743,23 +744,100 @@ function buildChrome() {
     }
     labelsEl.append(label, pin);
     Object.assign(p, { label, pin, leader, tip });
-    if (p.of) continue; // the parts list keeps to the parts
-    const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.type = "button";
-    b.dataset.id = p.id;
-    b.innerHTML = '<span class="n"></span><span></span>';
-    b.firstElementChild!.textContent = pad2(p.n);
-    b.lastElementChild!.textContent = p.name;
-    b.addEventListener("click", () => { select(p, true, true); legend.classList.remove("show"); });
-    li.append(b);
-    ol.append(li);
   }
   const infoLeader = document.createElementNS(NS, "path");
   infoLeader.setAttribute("class", "leader on info-leader");
   overlay.append(infoLeader);
-  legend.append(ol);
-  sheetHead(legend, "Parts");
+  buildPartsList();
+}
+
+/* ---------------- parts list: opened by the Parts button on the side; follows Basic / Detailed */
+const partsTab = $<HTMLButtonElement>("#parts-tab");
+const partsHead = document.createElement("div");
+const partsOl = document.createElement("ol");
+const rowOf = new Map<PartRT, HTMLButtonElement>();
+/** room the open list takes from the model on wide screens (on phones it is a sheet over it) */
+const PANEL = 296;
+const partsOpen = () => legend.classList.contains("show");
+const panelW = () => (wide && partsOpen() ? PANEL : 0);
+/** names beside the model; with the list open on a tablet there is no room, so numbered pins match the list instead */
+const roomForNames = () => wide && (!partsOpen() || stage.clientWidth >= 1180);
+/** Basic: the core parts, as labelled. Detailed: every part, with its landmarks under it. */
+function listed(p: PartRT) {
+  if (detail === "advanced") return true;
+  if (p.of && grouped(p.of)) return false;
+  return !(hasLevels && p.level === "advanced");
+}
+function buildPartsList() {
+  partsHead.className = "parts-head";
+  partsHead.innerHTML = '<b>Parts <span class="c"></span></b><button class="btn" type="button" aria-label="Close parts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>';
+  partsHead.querySelector("button")!.addEventListener("click", () => { setParts(false); partsTab.focus(); });
+  legend.append(partsHead);
+  if (hasLevels || parts.some(grouped)) {
+    const seg = document.createElement("div");
+    seg.className = "parts-levels";
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", "Which parts to list and label");
+    for (const [k, name] of [["basic", "Basic"], ["advanced", "Detailed"]]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.level = k;
+      b.textContent = name;
+      b.addEventListener("click", () => setDetail(k));
+      levelBtns.push(b);
+      seg.append(b);
+    }
+    legend.append(seg);
+  }
+  legend.append(partsOl);
+  for (const p of parts) for (const q of [p, ...marks.filter((m) => m.of === p)]) {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.cat = q.cat;
+    b.classList.toggle("mark", !!q.of);
+    b.innerHTML = '<span class="n"></span><span></span>';
+    b.firstElementChild!.textContent = q.of ? `${q.n}${q.letter}` : pad2(q.n);
+    b.lastElementChild!.textContent = q.name;
+    b.addEventListener("click", () => pickFromList(q));
+    li.append(b);
+    partsOl.append(li);
+    rowOf.set(q, b);
+  }
+  syncLevels();
+  syncPartsList();
+}
+/** Show the rows that go with Basic or Detailed. */
+function syncPartsList() {
+  let n = 0;
+  for (const [p, b] of rowOf) {
+    const on = listed(p);
+    b.parentElement!.hidden = !on;
+    if (on) n++;
+  }
+  partsHead.querySelector(".c")!.textContent = String(n);
+}
+/** Highlight the part on the model and open its card. A part that was hidden comes back first. */
+function pickFromList(p: PartRT) {
+  const part = p.of ?? p;
+  if (part.hidden) { part.hidden = false; afterDissect(); }
+  if (!wide) setParts(false); // phones: the sheet makes way for the model and the card
+  if (p.of) selectMark(p); else select(p, true, true);
+}
+function showRow(p: PartRT | null) {
+  const b = p && rowOf.get(p);
+  if (!b || !partsOpen() || b.parentElement!.hidden) return;
+  const r = b.getBoundingClientRect(), o = partsOl.getBoundingClientRect();
+  if (r.top < o.top) partsOl.scrollTop += r.top - o.top - 8;
+  else if (r.bottom > o.bottom) partsOl.scrollTop += r.bottom - o.bottom + 8;
+}
+function setParts(open: boolean) {
+  if (open === partsOpen()) return;
+  legend.classList.toggle("show", open);
+  stage.classList.toggle("parts-open", open);
+  partsTab.setAttribute("aria-expanded", String(open));
+  if (open) { layersEl?.classList.remove("show"); showRow(selMark ?? selected); }
+  if (wide) rehome();
 }
 
 const v3 = new THREE.Vector3();
@@ -867,6 +945,8 @@ function updateFades() {
 }
 /** on screen at all (labels that faded right out give their room to the others) */
 const present = (p: PartRT) => p.fade > 0.02;
+/** the last layout put names beside the model (otherwise numbered pins) */
+let namesShown = false;
 function layoutLabels() {
   const W = stage.clientWidth, H = stage.clientHeight;
   overlay.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -876,7 +956,8 @@ function layoutLabels() {
   const phone = phoneMq.matches;
   const phoneNames = phone && labelsOn && !selected && !stage.classList.contains("exporting");
   stage.classList.toggle("names", phoneNames);
-  const showLabels = (wide && labelsOn) || phoneNames;
+  const showLabels = (roomForNames() && labelsOn) || phoneNames;
+  namesShown = showLabels;
   const inView = (p: PartRT) => !phone || (p.screen.x > 4 && p.screen.x < W - 4 && p.screen.y > coverTop() && p.screen.y < H - coverDock() + 8);
   const lw = labelW();
   if (showLabels) {
@@ -886,32 +967,36 @@ function layoutLabels() {
     sorted.forEach((p, i) => {
       const want = i < half ? "left" : "right";
       // hysteresis: only switch when clearly on the other side of the middle
-      if (p.side !== want && Math.abs(p.screen.x - W / 2) > 20) p.side = want;
+      if (p.side !== want && Math.abs(p.screen.x - (W - panelW()) / 2) > 20) p.side = want;
       else if (p.side !== want && !p.label!.dataset.side) p.side = want;
     });
     const onScreen = (p: PartRT) => present(p) && (!phone || (!p.screen.behind && inView(p)));
     // phones: clear of the round buttons in the top corners, and of the bar at the bottom (or the left, held sideways)
     const top = phone ? cover.top + (cover.full ? 74 : 20) : 54, bottom = phone ? H - coverDock() - 18 : H - 136;
-    const padL = phone ? (onSide() ? 74 : 5) : 18, padR = phone ? 5 : 18, arm = phone ? 5 : 14;
+    const padL = phone ? (onSide() ? 74 : 5) : 18, arm = phone ? 5 : 14;
+    // the right column leaves room for the Parts button or the open list: beside it, or above it on an upright phone
+    const padR = phone ? (onSide() ? 48 : 5) : partsOpen() ? PANEL + 18 : 48;
+    const bottomR = phone && !onSide() ? bottom - partsTab.offsetHeight - 6 : bottom;
     // many labels (textbook landmarks): switch to compact one-line labels when a column would overflow
     const per = labeled.filter(onScreen).length / 2;
-    stage.classList.toggle("dense", per * 30 > bottom - top);
+    stage.classList.toggle("dense", per * 30 > bottomR - top);
     for (const p of labeled) if (!onScreen(p)) {
       p.label!.classList.add("off"); p.pin!.classList.add("off");
       p.leader!.setAttribute("d", ""); p.tip!.setAttribute("r", "0");
     }
     for (const side of ["left", "right"] as const) {
+      const floor = side === "right" ? bottomR : bottom;
       const col = labeled.filter((p) => p.side === side && onScreen(p)).sort((a, b) => a.screen.y - b.screen.y);
       // spacing from each label's real height (long names wrap to two lines)
       const dense = stage.classList.contains("dense");
       const hs = col.map((p) => Math.max(dense ? 16 : 30, p.label!.offsetHeight || 30));
       const total = hs.reduce((x, y) => x + y + 2, 0);
-      const squeeze = Math.min(1, (bottom - top) / Math.max(1, total));
+      const squeeze = Math.min(1, (floor - top) / Math.max(1, total));
       const gapAt = (i: number) => ((hs[i - 1] + hs[i]) / 2 + 2) * squeeze;
-      const ys = col.map((p) => clamp(p.screen.y, top, bottom));
+      const ys = col.map((p) => clamp(p.screen.y, top, floor));
       for (let i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i], ys[i - 1] + gapAt(i));
-      if (ys.length && ys[ys.length - 1] > bottom) {
-        ys[ys.length - 1] = bottom;
+      if (ys.length && ys[ys.length - 1] > floor) {
+        ys[ys.length - 1] = floor;
         for (let i = ys.length - 2; i >= 0; i--) ys[i] = Math.min(ys[i], ys[i + 1] - gapAt(i + 1));
       }
       col.forEach((p, i) => {
@@ -965,7 +1050,7 @@ function layoutLabels() {
       const at = pos.get(p);
       P.classList.toggle("off", !at);
       if (!at) { p.leader!.setAttribute("d", ""); p.tip!.setAttribute("r", "0"); continue; }
-      at.x = clamp(at.x, 14, W - 14);
+      at.x = clamp(at.x, 14, W - panelW() - 14);
       at.y = phone ? clamp(at.y, coverTop() + 14, Math.max(60, H - coverDock() - 6)) : clamp(at.y, 40, H - 120);
       P.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px)`;
       P.classList.toggle("dim", p.occluded && p !== selected);
@@ -1008,6 +1093,8 @@ function paint() {
       const sickGhostOp = p.layer === "bone" ? 0.22 : p.layer.startsWith("muscle") || p.layer === "skin" ? 0.05 : 0.12;
       const own = set.base.opacity * (p === selected ? Math.max(alphaOf(p), 0.35) : alphaOf(p));
       const op = ghost ? Math.min(!selected && sickFocus() && !p.sick ? sickGhostOp : p.xray ? 0.13 : 0.16, own) : own;
+      // three.js builds solid and see-through materials differently: without this, a part drawn solid once never fades
+      if (m.transparent !== op < 1) m.needsUpdate = set.inside.needsUpdate = true;
       m.transparent = op < 1;
       m.opacity = op;
       m.depthWrite = op >= 0.6;
@@ -1032,11 +1119,13 @@ function paint() {
     m.leader?.classList.toggle("on", on);
     m.tip?.classList.toggle("on", on);
   }
-  legend.querySelectorAll("button").forEach((b) => {
-    b.classList.toggle("on", !!selected && b.dataset.id === selected.id);
-    const q = parts.find((x) => x.id === b.dataset.id);
-    b.classList.toggle("peeled", !!q?.hidden);
-  });
+  for (const [p, b] of rowOf) {
+    const on = p === (selMark ?? selected);
+    b.classList.toggle("on", on);
+    if (on) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+    b.classList.toggle("peeled", (p.of ?? p).hidden);
+  }
+  showRow(selMark ?? selected);
   syncDissect();
 }
 function setHover(p: PartRT | null, fromLabel = false, force = false) {
@@ -1485,7 +1574,7 @@ if (layersEl) {
   all.addEventListener("click", () => { showAll(); layersEl.classList.remove("show"); });
   layersEl.append(all);
 }
-document.getElementById("btn-layers")?.addEventListener("click", () => { layersEl?.classList.toggle("show"); legend.classList.remove("show"); });
+document.getElementById("btn-layers")?.addEventListener("click", () => { layersEl?.classList.toggle("show"); setParts(false); });
 dissectBtn?.addEventListener("click", showAll);
 document.getElementById("act-hide")?.addEventListener("click", () => { if (selected) goDeeper(selected); });
 document.getElementById("act-xray")?.addEventListener("click", () => {
@@ -1776,13 +1865,16 @@ function syncLevels() {
   levelBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.level === detail)));
 }
 if (levelsEl) levelsEl.hidden = !hasLevels && !parts.some(grouped);
-levelBtns.forEach((b) => b.addEventListener("click", () => {
-  detail = b.dataset.level === "advanced" ? "advanced" : "basic";
+function setDetail(level?: string) {
+  detail = level === "advanced" ? "advanced" : "basic";
   // back to Basic folds every group again
   if (detail === "basic") { expanded.clear(); autoOpen = null; }
   syncLevels();
   syncBadges();
-}));
+  syncPartsList();
+  showRow(selMark ?? selected);
+}
+levelBtns.forEach((b) => b.addEventListener("click", () => setDetail(b.dataset.level)));
 syncLevels();
 // nothing moves through this model: no Play/Pause
 if (!flows.length) $("#btn-flow").hidden = true;
@@ -1811,7 +1903,7 @@ function setSheet(open: boolean) {
   toolsEl.classList.toggle("open", open);
   stage.classList.toggle("sheet-open", open);
   $("#btn-more").setAttribute("aria-expanded", String(open));
-  if (open) { layersEl?.classList.remove("show"); legend.classList.remove("show"); }
+  if (open) { layersEl?.classList.remove("show"); setParts(false); }
 }
 $("#btn-more").addEventListener("click", () => setSheet(!toolsEl.classList.contains("open")));
 // a choice in the sheet closes it, so its result (a condition card, the parts list) can be seen
@@ -1820,7 +1912,7 @@ toolsEl.addEventListener("click", (e) => {
   if (!b || !toolsEl.classList.contains("open") || b.id === "btn-more" || b.id === "btn-in" || b.id === "btn-out") return;
   setSheet(false);
 });
-canvas.addEventListener("pointerdown", () => { setSheet(false); if (phoneMq.matches) legend.classList.remove("show"); });
+canvas.addEventListener("pointerdown", () => { setSheet(false); if (phoneMq.matches) setParts(false); });
 /* phones: region pills and the model's credit live in the sheet, not on top of the model */
 const creditEl = document.createElement("p");
 creditEl.className = "sheet-credit";
@@ -1837,12 +1929,12 @@ phoneMq.addEventListener("change", () => { placeRegions(); setSheet(false); setM
 const tapHint = document.querySelector<HTMLElement>(".tap-hint");
 tapHint?.addEventListener("animationend", () => tapHint.remove());
 /* phones: a grab bar on every sheet; swipe down puts it away, swipe up on a part card opens the rest */
-function swipeable(el: HTMLElement | null, close: () => void, more?: () => void) {
+function swipeable(el: HTMLElement | null, close: () => void, more?: () => void, scroller = el) {
   if (!el) return;
   let y0 = 0, x0 = 0, top = false;
   el.addEventListener("touchstart", (e) => {
     y0 = e.touches[0].clientY; x0 = e.touches[0].clientX;
-    top = el.scrollTop <= 0 && !(e.target as HTMLElement).closest("input");
+    top = (scroller?.scrollTop ?? 0) <= 0 && !(e.target as HTMLElement).closest("input");
   }, { passive: true });
   el.addEventListener("touchend", (e) => {
     if (!phoneMq.matches || !top) return;
@@ -1853,7 +1945,7 @@ function swipeable(el: HTMLElement | null, close: () => void, more?: () => void)
 }
 swipeable(info, () => { if (factsOpen) { factsOpen = false; syncDrawer(); } else select(null); }, () => { factsOpen = true; syncDrawer(); });
 swipeable(layersEl, () => layersEl?.classList.remove("show"));
-swipeable(legend, () => legend.classList.remove("show"));
+swipeable(legend, () => setParts(false), undefined, partsOl);
 swipeable(toolsEl, () => setSheet(false), () => setSheet(true));
 function sheetHead(el: HTMLElement | null, name: string) {
   if (!el) return;
@@ -1866,7 +1958,7 @@ function sheetHead(el: HTMLElement | null, name: string) {
 sheetHead(layersEl, "Layers");
 // until the page says otherwise: phones and short screens open on Tap to identify
 setMode(innerWidth < 768 || innerHeight < 500 ? "tap" : "textbook");
-$("#btn-parts").addEventListener("click", () => { legend.classList.toggle("show"); layersEl?.classList.remove("show"); });
+partsTab.addEventListener("click", () => setParts(true));
 $("#btn-in").addEventListener("click", () => zoomBy(1 / 1.45));
 $("#btn-out").addEventListener("click", () => zoomBy(1.45));
 $("#btn-fit").addEventListener("click", resetView);
@@ -1875,9 +1967,9 @@ $("#info-next").addEventListener("click", () => step(1));
 $("#info-close").addEventListener("click", () => select(null));
 addEventListener("keydown", (e) => {
   const t = e.target as HTMLElement | null;
-  if (e.key === "Escape") { legend.classList.remove("show"); layersEl?.classList.remove("show"); select(null); return; }
+  if (e.key === "Escape") { setParts(false); layersEl?.classList.remove("show"); select(null); return; }
   if (t?.closest?.("input,textarea")) return;
-  if (e.key === "Escape") { legend.classList.remove("show"); layersEl?.classList.remove("show"); select(null); }
+  if (e.key === "Escape") { setParts(false); layersEl?.classList.remove("show"); select(null); }
   else if (e.key === "ArrowRight") { e.preventDefault(); if (selected) step(1); else rotateBy(-30); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); if (selected) step(-1); else rotateBy(30); }
   else if (e.key === "ArrowDown" || e.key === "n") { e.preventDefault(); step(1); }
@@ -1950,7 +2042,7 @@ function exportPng(blank: boolean): string {
   if (composer && aoOn) composer.render(0); else renderer.render(scene, camera);
   const c = document.createElement("canvas");
   // phones have numbered pins instead of side labels: list the names in a key under the model
-  const keyed = wide ? [] : labeled.filter((p) => present(p) && p.pin && !p.pin.classList.contains("off") && !p.pin.classList.contains("faint"));
+  const keyed = namesShown ? [] : labeled.filter((p) => present(p) && p.pin && !p.pin.classList.contains("off") && !p.pin.classList.contains("faint"));
   const keyRow = 22, keyH = keyed.length ? Math.ceil(keyed.length / 2) * keyRow + 24 + (blank ? 34 : 0) : 0;
   const sheetH = H + keyH;
   c.width = Math.round(W * k); c.height = Math.round(sheetH * k);
@@ -2074,7 +2166,6 @@ function resize() {
   lastW = W; lastH = H;
   wide = W >= 760 && !phoneMq.matches;
   stage.classList.toggle("wide", wide);
-  $("#btn-parts").hidden = wide;
   renderer.setSize(W, H, false);
   composer?.setSize(W, H);
   controls.handleResize();
