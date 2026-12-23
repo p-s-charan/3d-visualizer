@@ -487,6 +487,14 @@ button{font:inherit;color:inherit}
   .cond .cond-more,.cond .cond-ok{height:44px;border:0;border-radius:14px;font:600 13.5px/1 var(--ui);letter-spacing:0}
   .cond .cond-more{background:#ffffff14}
 
+  /* --- the labelled diagram: names in a column on each side, coloured by kind on the edge facing the model */
+  .names .label,.studio .names .label{max-width:none;min-height:0;padding:2px 4px;gap:0;border-radius:0;font:600 11px/1.18 var(--ui);background:none}
+  .names .label .n,.names .label .kids{display:none}
+  .names .label .t{flex:1;min-width:0;-webkit-line-clamp:3;overflow-wrap:break-word;hyphens:auto}
+  .names .label[data-side="left"]{border-right:2px solid var(--cat)}
+  .names .label[data-side="right"]{border-left:2px solid var(--cat)}
+  .studio .names.dense .label{font-size:10px;line-height:1.12;padding:1px 4px}
+
   /* --- a hint that shows once, then gets out of the way */
   .tap-mode.ready:not(.has-sel-ui) .tap-hint{display:block;position:absolute;z-index:3;left:50%;bottom:calc(var(--sb) + 74px);transform:translateX(-50%);padding:9px 15px;border-radius:99px;
     background:#0009;color:#ededf0;font:500 13px/1 var(--ui);white-space:nowrap;pointer-events:none;opacity:0;animation:tap-hint 5s .6s both}

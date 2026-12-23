@@ -6,6 +6,7 @@ type Entry = { id: string; query: string; title: string; summary: string; parts:
 type Theme = "light" | "dark";
 type State =
   | { kind: "idle" }
+  | { kind: "choose"; query: string }
   | { kind: "loading"; query: string; stage: string; chars: number; started: number; model?: string; parts?: number; flows?: number }
   | { kind: "ready"; entry: Entry; cached: boolean; theme: Theme }
   | { kind: "error"; query: string; message: string };
@@ -52,6 +53,13 @@ function defaultMode(): ViewMode {
   return matchMedia(PHONE).matches ? "tap" : "textbook";
 }
 
+/** iPhone Safari cannot hide its own bars for a website; only a Home Screen icon does that */
+const inIphoneSafari = () =>
+  /iPhone|iPod/.test(navigator.userAgent) &&
+  !/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent) &&
+  !matchMedia("(display-mode: standalone)").matches &&
+  !(navigator as Navigator & { standalone?: boolean }).standalone;
+
 const crumbTitle = (q: string) =>
   q.replace(/\s+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase());
 
@@ -75,7 +83,8 @@ export default function Explorer() {
     setModeState(m);
     try { localStorage.setItem("anatomy:mode", m); } catch {}
   };
-  const [immersive, setImmersive] = useState(false);
+  const [immersiveOn, setImmersive] = useState(false);
+  const immersive = immersiveOn && state.kind === "ready"; // only a model fills the screen, never the search or progress pages
   const [menu, setMenu] = useState(false);
   const appRef = useRef<HTMLDivElement>(null);
   /** tells the figure how much of it the floating phone header and the phone's safe areas cover */
@@ -168,24 +177,52 @@ export default function Explorer() {
     return () => removeEventListener("message", on);
   }, []);
 
+  // ---------- opening a model: phones go straight to full screen
+  const show = useCallback((entry: Entry, cached: boolean) => {
+    setState({ kind: "ready", entry, cached, theme: currentTheme() });
+    if (matchMedia(PHONE).matches) setImmersive(true);
+  }, []);
+  /** back to a normal page (search, view choice) */
+  const leave = useCallback(() => {
+    abortRef.current?.abort();
+    setImmersive(false);
+    setMenu(false);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }, []);
+
+  // ---------- a model was picked: ask how to show it before opening or building it
+  const choose = useCallback((raw: string, push = true) => {
+    const q = raw.trim();
+    if (!q) return;
+    leave();
+    setQuery(q);
+    setCrumb(null);
+    setState({ kind: "choose", query: q });
+    scrollTo(0, 0);
+    if (push) history.pushState({}, "", `${location.pathname}?${new URLSearchParams({ pick: q })}`);
+  }, [leave]);
+
   // ---------- generation
   const run = useCallback(
-    async (raw: string, opts: { force?: boolean; push?: boolean; from?: string | null } = {}) => {
+    async (raw: string, opts: { force?: boolean; push?: boolean; replace?: boolean; from?: string | null } = {}) => {
       const q = raw.trim();
       if (!q) return;
       setQuery(q);
       if (!opts.force) setCrumb(opts.from ?? null); // a regenerate keeps the trail; anything else starts its own
       if (opts.push !== false) {
         const url = new URL(location.href);
+        url.searchParams.delete("pick");
         url.searchParams.set("q", q);
         if (opts.from) url.searchParams.set("from", opts.from);
         else url.searchParams.delete("from");
-        history.pushState({ q }, "", url);
+        // the view choice gives way to the model, so Back from a model skips it
+        if (opts.replace) history.replaceState({ q }, "", url);
+        else history.pushState({ q }, "", url);
       }
       // Instant path: already seen in this browser.
       const known = !opts.force && memo.current.get(norm(q));
       if (known) {
-        setState({ kind: "ready", entry: known, cached: true, theme: currentTheme() });
+        show(known, true);
         return;
       }
       abortRef.current?.abort();
@@ -232,7 +269,7 @@ export default function Explorer() {
               const entry = d.entry as Entry;
               memo.current.set(norm(q), entry);
               remember([entry, ...readRecent()]);
-              setState({ kind: "ready", entry, cached: !!d.cached, theme: currentTheme() });
+              show(entry, !!d.cached);
             } else if (ev === "error") {
               setState({ kind: "error", query: q, message: d.message });
             }
@@ -244,8 +281,16 @@ export default function Explorer() {
         setState({ kind: "error", query: q, message: (e as Error).message || "Something went wrong." });
       }
     },
-    [remember],
+    [remember, show],
   );
+  const start = (m: ViewMode) => {
+    if (state.kind !== "choose") return;
+    pickMode(m);
+    // browsers with real full screen only allow it during a tap, so ask now when the model opens at once
+    if (matchMedia(PHONE).matches && document.fullscreenEnabled && memo.current.has(norm(state.query)))
+      appRef.current?.requestFullscreen?.({ navigationUI: "hide" }).catch(() => {});
+    run(state.query, { replace: true });
+  };
   useEffect(() => {
     runRef.current = (q) => void run(q, { from: shownRef.current });
   }, [run]);
@@ -259,19 +304,22 @@ export default function Explorer() {
     const q = u.searchParams.get("q");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- browser-only state, read once after hydration
     if (q) run(q, { push: false, from: u.searchParams.get("from") });
+    else if (u.searchParams.get("pick")) choose(u.searchParams.get("pick")!, false);
     const onPop = () => {
       const u2 = new URL(location.href);
       const q2 = u2.searchParams.get("q");
+      const pick = u2.searchParams.get("pick");
       if (q2) run(q2, { push: false, from: u2.searchParams.get("from") });
+      else if (pick) choose(pick, false);
       else {
-        abortRef.current?.abort();
+        leave();
         setState({ kind: "idle" });
         setQuery("");
       }
     };
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
-  }, [run]);
+  }, [run, choose, leave]);
 
   // ---------- elapsed timer while loading
   useEffect(() => {
@@ -291,7 +339,8 @@ export default function Explorer() {
 
   // ---------- full screen
   const toggleImmersive = useCallback(async () => {
-    const el = viewerRef.current;
+    // phones keep the two floating buttons in view, so the whole app goes full screen there
+    const el = matchMedia(PHONE).matches ? appRef.current : viewerRef.current;
     if (!el) return;
     if (document.fullscreenElement) {
       await document.exitFullscreen().catch(() => {});
@@ -323,10 +372,10 @@ export default function Explorer() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     (document.activeElement as HTMLElement | null)?.blur();
-    run(query);
+    choose(query);
   };
   const home = () => {
-    abortRef.current?.abort();
+    leave();
     setState({ kind: "idle" });
     setQuery("");
     history.pushState({}, "", location.pathname);
@@ -387,11 +436,10 @@ export default function Explorer() {
       <main className="main">
         {state.kind === "idle" && (
           <section className="home">
-            <ModeToggle mode={mode} onPick={pickMode} />
             <div className="quick" aria-label="Quick start">
               <span className="quick-k">Quick start</span>
               {QUICK_START.map((s) => (
-                <button key={s} className="pill" onClick={() => run(s)}>
+                <button key={s} className="pill" onClick={() => choose(s)}>
                   {s}
                   {recent.some((e) => norm(e.query) === norm(s)) && <span className="dot" title="Cached, opens instantly" />}
                 </button>
@@ -406,7 +454,7 @@ export default function Explorer() {
             <h2>More ideas</h2>
             <div className="chips">
               {SUGGESTIONS.map((s) => (
-                <button key={s} className="chip" onClick={() => run(s)}>
+                <button key={s} className="chip" onClick={() => choose(s)}>
                   {s}
                 </button>
               ))}
@@ -417,7 +465,7 @@ export default function Explorer() {
                 <ul className="recent">
                   {recent.map((e) => (
                     <li key={e.id}>
-                      <button className="card" onClick={() => run(e.query)}>
+                      <button className="card" onClick={() => choose(e.query)}>
                         <span className="t">{e.title}</span>
                         <span className="m">
                           {e.parts} parts · {e.query}
@@ -432,6 +480,15 @@ export default function Explorer() {
               </>
             )}
           </section>
+        )}
+
+        {state.kind === "choose" && (
+          <ViewChoice
+            title={recent.find((e) => norm(e.query) === norm(state.query))?.title ?? crumbTitle(state.query)}
+            saved={recent.some((e) => norm(e.query) === norm(state.query))}
+            onPick={start}
+            onBack={home}
+          />
         )}
 
         {state.kind === "loading" && (
@@ -512,10 +569,10 @@ export default function Explorer() {
               </button>
               {/* long formal titles do not fit a phone: show what was searched for instead */}
               <h1>{state.entry.title.length > 26 && state.entry.query.length < state.entry.title.length ? crumbTitle(state.entry.query) : state.entry.title}</h1>
-              <button type="button" className="round" onClick={toggleImmersive} aria-label="Full screen">
-                <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+              <button type="button" className="round" onClick={toggleImmersive} aria-label={immersive ? "Exit full screen" : "Full screen"}>
+                <svg viewBox="0 0 24 24"><path d={immersive ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"} /></svg>
               </button>
-              <button type="button" className="round" onClick={() => setMenu(!menu)} aria-label="Menu" aria-expanded={menu}>
+              <button type="button" className="round more" onClick={() => setMenu(!menu)} aria-label="Menu" aria-expanded={menu}>
                 <svg viewBox="0 0 24 24"><path d="M5 8h14M5 16h14" /></svg>
               </button>
               {menu && (
@@ -628,6 +685,71 @@ function Drafting() {
         <path d="M130 58v22l-30 13V71z" className="d-s2" />
       </g>
       <path d="M40 40 C 70 20, 130 20, 160 44" className="d-flow" />
+    </svg>
+  );
+}
+
+/** Between picking a model and opening it: the labelled plate, or the bare model with parts to tap */
+function ViewChoice({ title, saved, onPick, onBack }: { title: string; saved: boolean; onPick: (m: ViewMode) => void; onBack: () => void }) {
+  const last = localStorage.getItem("anatomy:mode"); // only ever rendered in the browser, after a pick
+  return (
+    <section className="choice" aria-labelledby="choice-h">
+      <button type="button" className="choice-back" onClick={onBack}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+        Back
+      </button>
+      <p className="choice-t">{title}</p>
+      <h1 id="choice-h">How do you want to see it?</h1>
+      <div className="choice-cards">
+        <button type="button" onClick={() => onPick("textbook")}>
+          <ChoiceArt labelled />
+          <span className="tx">
+            <b>Textbook labelled diagram</b>
+            <span>The main parts named at once, with lines pointing to them</span>
+          </span>
+          {last === "textbook" && <em>Last used</em>}
+        </button>
+        <button type="button" onClick={() => onPick("tap")}>
+          <ChoiceArt />
+          <span className="tx">
+            <b>Tap to see each part</b>
+            <span>A clear model with no labels. Tap a part to learn about it</span>
+          </span>
+          {last === "tap" && <em>Last used</em>}
+        </button>
+      </div>
+      <p className="choice-n">
+        {saved ? "" : "This model is new, so it is built after you choose. "}You can switch views at any time with the Labels button.
+      </p>
+      {inIphoneSafari() && (
+        <p className="choice-n">
+          To hide Safari’s own bars too, tap Share, then Add to Home Screen, and open 3D Visualizer from its icon.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function ChoiceArt({ labelled = false }: { labelled?: boolean }) {
+  return (
+    <svg viewBox="0 0 200 120" className="choice-art" aria-hidden="true">
+      <path d="M100 26l32 18v36l-32 18-32-18V44z" className="a-side" />
+      <path d="M100 26l32 18-32 18-32-18z" className={labelled ? "a-top" : "a-top hot"} />
+      <path d="M100 62v36M68 44l32 18 32-18" className="a-edge" />
+      {labelled ? (
+        <>
+          <path d="M82 44L50 24M80 72L50 72M118 44l32-20M120 72h30M110 90l40 10" className="a-lead" />
+          <path d="M18 24h28M18 72h28M154 24h28M154 72h28M154 100h20" className="a-word" />
+          <g className="a-dot"><circle cx="82" cy="44" r="2.5" /><circle cx="80" cy="72" r="2.5" /><circle cx="118" cy="44" r="2.5" /><circle cx="120" cy="72" r="2.5" /><circle cx="110" cy="90" r="2.5" /></g>
+        </>
+      ) : (
+        <>
+          <circle cx="100" cy="44" r="5" className="a-tap" />
+          <circle cx="100" cy="44" r="11" className="a-ring" />
+          <rect x="62" y="92" width="76" height="22" rx="7" className="a-card" />
+          <path d="M72 100h34M72 107h54" className="a-word" />
+        </>
+      )}
     </svg>
   );
 }
